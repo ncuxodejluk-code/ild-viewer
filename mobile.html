@@ -1,0 +1,372 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0b0e13">
+<title>ILDA на телефоне</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; background: #0b0e13; color: #e8edf5;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+  #app { display: flex; flex-direction: column; height: 100%; }
+  header { display: flex; align-items: center; gap: 8px; padding: 8px 12px;
+    border-bottom: 1px solid #1d2530; }
+  header .name { flex: 1; min-width: 0; font-size: 13px; color: #9fb0c6;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pick { background: #1a2331; border: 1px solid #2a3444; color: #e8edf5; border-radius: 10px;
+    padding: 10px 14px; font-size: 14px; font-weight: 600; }
+  .pick input { display: none; }
+  #stage { flex: 1; position: relative; background: #000; touch-action: pan-y; }
+  #cv { display: block; width: 100%; height: 100%; }
+  #hint { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    text-align: center; padding: 24px; font-size: 14px; line-height: 1.5; color: #7c8ba1; pointer-events: none; }
+  #meta { position: absolute; left: 10px; top: 8px; font-size: 12px; color: #8fa1b8;
+    background: rgba(11,14,19,.7); padding: 4px 8px; border-radius: 8px; }
+  footer { border-top: 1px solid #1d2530; padding: 6px 8px 10px; }
+  .row { display: flex; gap: 6px; }
+  .row + .row { margin-top: 6px; }
+  button { flex: 1; background: #1a2331; border: 1px solid #2a3444; color: #e8edf5;
+    border-radius: 12px; padding: 14px 6px; font-size: 18px; line-height: 1; font-weight: 600; }
+  button:active { background: #243040; }
+  button.on { background: #2b6cff; border-color: #2b6cff; }
+  button.small { font-size: 13px; padding: 12px 4px; }
+  button:disabled { opacity: .4; }
+  #list { position: absolute; inset: 0; background: rgba(6,9,13,.96); overflow: auto; display: none;
+    padding: 8px; }
+  #list.open { display: block; }
+  #list .item { padding: 14px 12px; border-bottom: 1px solid #1b2430; font-size: 14px; }
+  #list .item.cur { color: #67b0ff; }
+  #list .close { position: sticky; top: 0; display: flex; justify-content: flex-end;
+    background: rgba(6,9,13,.96); padding-bottom: 6px; }
+  #list .close button { flex: 0 0 auto; font-size: 13px; padding: 10px 14px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <label class="pick">Открыть<input id="file" type="file" accept=".ild,.ILD,application/octet-stream" multiple></label>
+    <button id="btnList" class="pick" style="flex:0 0 auto;padding:10px 12px;font-size:14px">Файлы</button>
+    <span class="name" id="name">файл не выбран</span>
+  </header>
+
+  <div id="stage">
+    <canvas id="cv"></canvas>
+    <div id="meta" hidden></div>
+    <div id="hint">Перетащите сюда .ild —<br>или нажмите «Открыть»</div>
+    <div id="list"><div class="close"><button onclick="ui.closeList()">Закрыть</button></div><div id="items"></div></div>
+  </div>
+
+  <footer>
+    <div class="row">
+      <button id="bPrevFile" aria-label="предыдущий файл">«</button>
+      <button id="bPrev" aria-label="предыдущий кадр">⏮</button>
+      <button id="bPlay" aria-label="играть">▶</button>
+      <button id="bNext" aria-label="следующий кадр">⏭</button>
+      <button id="bNextFile" aria-label="следующий файл">»</button>
+    </div>
+    <div class="row">
+      <button id="bFlipH" class="small">⇋</button>
+      <button id="bFlipV" class="small">⇅</button>
+      <button id="bRot" class="small">⟳</button>
+      <button id="bAuto" class="small">Авто</button>
+    </div>
+  </footer>
+</div>
+
+<script>
+"use strict";
+
+/* ---------- палитра ILDA (как в настольном просмотрщике) ---------- */
+const PAL = new Uint8Array([
+255,0,0,255,16,0,255,32,0,255,48,0,255,64,0,255,80,0,255,96,0,255,112,0, 255,128,0,255,144,0,255,160,0,255,176,0,255,192,0,255,208,0,255,224,0,255,240,0, 255,255,0,224,255,0,192,255,0,160,255,0,128,255,0,96,255,0,64,255,0,32,255,0, 0,255,0,0,255,36,0,255,73,0,255,109,0,255,146,0,255,182,0,255,219,0, 255,255,0,227,255,0,198,255,0,170,255,0,142,255,0,113,255,0,85,255,0,56, 255,0,28,255,0,0,255,32,0,255,64,0,255,96,0,255,128,0,255,160,0,255,192,0, 255,224,0,255,255,0,255,255,32,255,255,64,255,255,96,255,255,128,255,255,160,255, 255,192,255,255,224,255,255,255,255,255,224,224,255,192,192,255,160,160,255,128,128, 255,96,96,255,64,64,255,32,32,0,0,0
+]);
+
+function palColor(ci) {
+  const i = (ci & 0xff) * 3;
+  const v = k => (k < PAL.length ? PAL[k] : 255);
+  return [v(i), v(i + 1), v(i + 2)];
+}
+
+/* ---------- разбор ILDA ---------- */
+function parseIlda(buffer) {
+  const dv = new DataView(buffer);
+  const frames = [];
+  let off = 0;
+  let palette = null;
+  while (off + 32 <= buffer.byteLength) {
+    const magic = dv.getUint32(off, false);
+    if (magic !== 0x494C4441) break;                 // "ILDA"
+    const fmt = dv.getUint8(off + 7);
+    const count = dv.getUint16(off + 24, false);
+    const fnum = dv.getUint16(off + 26, false);
+    const total = dv.getUint16(off + 28, false);
+    off += 32;
+    if (fmt === 2) break;
+    if (fmt === 3) { break; }
+    if (fmt === 1) {
+      const n = count; palette = palette || [];
+      for (let i = 0; i < n; i++) {
+        const idx = dv.getUint8(off + i * 3 + 2);
+        palette[idx] = [dv.getUint8(off + i * 3), dv.getUint8(off + i * 3 + 1), dv.getUint8(off + i * 3 + 2)];
+      }
+      off += n * 3;
+      continue;
+    }
+    if (count === 0) continue;
+    const pts = [];
+    const rec = (fmt === 4) ? 10 : (fmt === 5 ? 8 : (fmt === 1 ? 6 : 8));
+    for (let i = 0; i < count; i++) {
+      const base = off + i * rec;
+      if (base + rec > buffer.byteLength) break;
+      const x = dv.getInt16(base, false);
+      const y = dv.getInt16(base + 2, false);
+      let status, r, g, b;
+      if (fmt === 5) {
+        status = dv.getUint8(base + 4);
+        r = dv.getUint8(base + 5); g = dv.getUint8(base + 6); b = dv.getUint8(base + 7);
+      } else if (fmt === 4) {
+        status = dv.getUint8(base + 6);
+        b = dv.getUint8(base + 7); g = dv.getUint8(base + 8); r = dv.getUint8(base + 9);
+      } else {
+        status = dv.getUint8(base + 6);
+        const ci = dv.getUint8(base + 7);
+        const c = (palette && palette[ci]) || palColor(ci);
+        r = c[0]; g = c[1]; b = c[2];
+      }
+      pts.push({ x, y, blank: (status & 0x40) !== 0, last: (status & 0x80) !== 0, r, g, b });
+    }
+    off += count * rec;
+    if (pts.length) frames.push({ pts, num: fnum, total });
+  }
+  return frames;
+}
+
+/* ---------- состояние ---------- */
+const ui = {};
+const st = {
+  files: [],
+  index: -1,
+  frames: [],
+  frame: 0,
+  playing: false,
+  fps: 24,
+  flipH: false,
+  flipV: false,
+  rot: 0,
+  auto: true,
+  last: 0,
+  acc: 0,
+};
+
+const cv = document.getElementById("cv");
+const ctx = cv.getContext("2d", { alpha: false });
+const hint = document.getElementById("hint");
+const meta = document.getElementById("meta");
+const nameEl = document.getElementById("name");
+
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const r = cv.getBoundingClientRect();
+  cv.width = Math.max(1, Math.round(r.width * dpr));
+  cv.height = Math.max(1, Math.round(r.height * dpr));
+  draw();
+}
+window.addEventListener("resize", resize);
+
+/* ---------- отрисовка ---------- */
+function draw() {
+  const W = cv.width, H = cv.height;
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, W, H);
+  const fr = st.frames[st.frame];
+  if (!fr) return;
+
+  const scale = Math.min(W, H) / 65534 * 0.92;
+  const cx = W / 2, cy = H / 2;
+  const rot = st.rot * Math.PI / 180;
+  const cos = Math.cos(rot), sin = Math.sin(rot);
+  const fx = st.flipH ? -1 : 1, fy = st.flipV ? -1 : 1;
+
+  ctx.lineWidth = Math.max(1.2, Math.min(W, H) / 400);
+  ctx.lineCap = "round";
+
+  let prev = null;
+  for (const p of fr.pts) {
+    let x = p.x * fx, y = p.y * fy;
+    const rx = x * cos - y * sin, ry = x * sin + y * cos;
+    const px = cx + rx * scale, py = cy - ry * scale;
+    if (prev && !p.blank && !prev.blank) {
+      ctx.strokeStyle = `rgb(${p.r},${p.g},${p.b})`;
+      ctx.beginPath();
+      ctx.moveTo(prev.px, prev.py);
+      ctx.lineTo(px, py);
+      ctx.stroke();
+    }
+    prev = { px, py, blank: p.blank };
+  }
+}
+
+/* ---------- навигация ---------- */
+function setFrame(i) {
+  if (!st.frames.length) return;
+  st.frame = Math.max(0, Math.min(st.frames.length - 1, i));
+  updateMeta();
+  draw();
+}
+
+function updateMeta() {
+  if (!st.frames.length) { meta.hidden = true; return; }
+  meta.hidden = false;
+  const sec = (st.frames.length / st.fps).toFixed(2);
+  meta.textContent = `кадр ${st.frame + 1} / ${st.frames.length} · ${sec} с`;
+}
+
+function tick(t) {
+  requestAnimationFrame(tick);
+  if (!st.playing || !st.frames.length) { st.last = t; return; }
+  if (!st.last) st.last = t;
+  const dt = t - st.last;
+  st.last = t;
+  st.acc += dt;
+  const step = 1000 / st.fps;
+  let advanced = false;
+  while (st.acc >= step) { st.acc -= step; st.frame++; advanced = true; }
+  if (advanced) {
+    if (st.frame >= st.frames.length) {
+      if (st.auto && st.files.length > 1) { nextFile(); return; }
+      st.frame = 0;
+    }
+    updateMeta();
+  }
+  if (advanced) draw();
+}
+
+/* ---------- файлы ---------- */
+function loadBuffer(name, buf) {
+  const frames = parseIlda(buf);
+  if (!frames.length) { alert("Не удалось прочитать " + name); return; }
+  st.frames = frames;
+  st.frame = 0;
+  st.acc = 0;
+  st.last = 0;
+  nameEl.textContent = name;
+  hint.style.display = "none";
+  updateMeta();
+  draw();
+  ui.refreshList();
+}
+
+async function addFiles(fileList) {
+  const files = Array.from(fileList).filter(f => /\.ild$/i.test(f.name));
+  if (!files.length) return;
+  for (const f of files) {
+    const buf = await f.arrayBuffer();
+    st.files.push({ name: f.name, buf });
+  }
+  st.index = st.files.length - files.length;
+  const cur = st.files[st.index];
+  loadBuffer(cur.name, cur.buf);
+}
+
+function nextFile() {
+  if (!st.files.length) return;
+  st.index = (st.index + 1) % st.files.length;
+  const f = st.files[st.index];
+  loadBuffer(f.name, f.buf);
+}
+
+function prevFile() {
+  if (!st.files.length) return;
+  st.index = (st.index - 1 + st.files.length) % st.files.length;
+  const f = st.files[st.index];
+  loadBuffer(f.name, f.buf);
+}
+
+/* ---------- интерфейс ---------- */
+const $ = id => document.getElementById(id);
+
+function setPlay(on) {
+  st.playing = on;
+  $("bPlay").textContent = on ? "❚❚" : "▶";
+  $("bPlay").classList.toggle("on", on);
+  st.last = 0;
+  st.acc = 0;
+}
+
+$("file").addEventListener("change", e => { addFiles(e.target.files); e.target.value = ""; });
+
+$("bPlay").addEventListener("click", () => setPlay(!st.playing));
+$("bPrev").addEventListener("click", () => { setPlay(false); setFrame(st.frame - 1); });
+$("bNext").addEventListener("click", () => { setPlay(false); setFrame(st.frame + 1); });
+$("bPrevFile").addEventListener("click", () => { setPlay(false); prevFile(); });
+$("bNextFile").addEventListener("click", () => { setPlay(false); nextFile(); });
+
+$("bFlipH").addEventListener("click", () => { st.flipH = !st.flipH; draw(); });
+$("bFlipV").addEventListener("click", () => { st.flipV = !st.flipV; draw(); });
+$("bRot").addEventListener("click", () => { st.rot = (st.rot + 90) % 360; draw(); });
+$("bAuto").addEventListener("click", () => {
+  st.auto = !st.auto;
+  $("bAuto").classList.toggle("on", st.auto);
+  try { localStorage.setItem("ildAuto", st.auto ? "1" : "0"); } catch (_) {}
+});
+
+$("btnList").addEventListener("click", () => ui.openList());
+
+ui.refreshList = function () {
+  const box = $("items");
+  box.innerHTML = "";
+  st.files.forEach((f, i) => {
+    const d = document.createElement("div");
+    d.className = "item" + (i === st.index ? " cur" : "");
+    d.textContent = f.name;
+    d.addEventListener("click", () => {
+      st.index = i;
+      loadBuffer(f.name, f.buf);
+      ui.closeList();
+      setPlay(false);
+    });
+    box.appendChild(d);
+  });
+};
+ui.openList = function () { $("list").classList.add("open"); ui.refreshList(); };
+ui.closeList = function () { $("list").classList.remove("open"); };
+
+/* drag&drop для планшета с мышью */
+document.addEventListener("dragover", e => { e.preventDefault(); });
+document.addEventListener("drop", e => {
+  e.preventDefault();
+  if (e.dataTransfer && e.dataTransfer.files) addFiles(e.dataTransfer.files);
+});
+
+/* свайпы по сцене */
+let touchX = null, touchY = null, touchT = 0;
+$("stage").addEventListener("touchstart", e => {
+  const t = e.changedTouches[0];
+  touchX = t.clientX; touchY = t.clientY; touchT = Date.now();
+}, { passive: true });
+$("stage").addEventListener("touchend", e => {
+  if (touchX === null) return;
+  const t = e.changedTouches[0];
+  const dx = t.clientX - touchX, dy = t.clientY - touchY;
+  const fast = Date.now() - touchT < 600;
+  touchX = null;
+  if (!fast) return;
+  if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+    setPlay(false);
+    if (dx < 0) nextFile(); else prevFile();
+  } else if (Math.abs(dx) < 12 && Math.abs(dy) < 12) {
+    setPlay(!st.playing);
+  }
+}, { passive: true });
+
+/* старт */
+try { st.auto = localStorage.getItem("ildAuto") !== "0"; } catch (_) {}
+$("bAuto").classList.toggle("on", st.auto);
+$("bAuto").textContent = "Авто";
+resize();
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>
