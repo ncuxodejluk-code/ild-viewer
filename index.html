@@ -1,0 +1,1070 @@
+<!DOCTYPE html>
+<html lang="ru">
+
+<head>
+    <meta charset="utf-8">
+    <title>ILDA Viewer — быстрый просмотр .ild</title>
+    <style>
+        :root {
+            --bg: #0b0d10;
+            --panel: #15191f;
+            --line: #232a33;
+            --text: #d7dde5;
+            --dim: #7d8794;
+            --accent: #4da3ff;
+        }
+
+        * { box-sizing: border-box; }
+
+        html, body {
+            margin: 0;
+            height: 100%;
+            background: var(--bg);
+            color: var(--text);
+            font: 13px/1.4 "Segoe UI", system-ui, sans-serif;
+            overflow: hidden;
+            user-select: none;
+        }
+
+        #app { display: flex; flex-direction: column; height: 100%; }
+
+        header {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding: 8px 12px;
+            border-bottom: 1px solid var(--line);
+            background: var(--panel);
+            flex: 0 0 auto;
+        }
+
+        header .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        header .sub { color: var(--dim); white-space: nowrap; }
+        header .spacer { flex: 1; }
+
+        button, select {
+            background: #1d232b;
+            color: var(--text);
+            border: 1px solid var(--line);
+            border-radius: 6px;
+            padding: 5px 10px;
+            font: inherit;
+            cursor: pointer;
+        }
+
+        button:hover, select:hover { border-color: #35414f; }
+        button:active { transform: translateY(1px); }
+        button.primary { background: #1f3b5c; border-color: #2c5b8a; }
+
+        main { flex: 1; display: flex; min-height: 0; }
+
+        #stage { flex: 1; position: relative; min-width: 0; background: #000; }
+        #gl { width: 100%; height: 100%; display: block; cursor: grab; }
+        #gl.dragging { cursor: grabbing; }
+
+        #hint {
+            position: absolute;
+            inset: 0;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            color: var(--dim);
+            pointer-events: auto;
+            cursor: pointer;
+            font-size: 15px;
+            line-height: 1.8;
+        }
+
+        #hint b { color: var(--text); }
+        #hint.hidden { display: none; }
+
+        #openFab {
+            position: absolute;
+            right: 18px;
+            bottom: 18px;
+            z-index: 5;
+            padding: 9px 16px;
+            border-radius: 8px;
+            font-size: 14px;
+            box-shadow: 0 4px 14px rgba(0, 0, 0, .45);
+        }
+
+        aside {
+            width: 300px;
+            flex: 0 0 auto;
+            border-left: 1px solid var(--line);
+            background: var(--panel);
+            padding: 12px;
+            overflow-y: auto;
+            overflow-x: hidden;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+
+        .group { display: flex; flex-direction: column; gap: 6px; }
+        .group > label { color: var(--dim); font-size: 12px; }
+        .row { display: flex; gap: 6px; }
+        .row > * { flex: 1; }
+        .row.tight { flex-wrap: wrap; }
+        .row.tight > * { flex: 0 0 auto; }
+
+        label.check {
+            display: flex;
+            gap: 6px;
+            align-items: center;
+            color: var(--dim);
+            cursor: pointer;
+        }
+
+        input[type=range] { width: 100%; accent-color: var(--accent); }
+
+        .stats { display: grid; grid-template-columns: 1fr auto; gap: 3px 10px; font-size: 12px; }
+        .stats span:nth-child(odd) { color: var(--dim); }
+        .stats span:nth-child(even) { text-align: right; font-variant-numeric: tabular-nums; }
+
+        footer {
+            flex: 0 0 auto;
+            border-top: 1px solid var(--line);
+            background: var(--panel);
+            padding: 6px 12px;
+            color: var(--dim);
+            font-size: 12px;
+            display: flex;
+            gap: 16px;
+            white-space: nowrap;
+            overflow: hidden;
+        }
+
+        kbd {
+            background: #1d232b;
+            border: 1px solid var(--line);
+            border-bottom-width: 2px;
+            border-radius: 4px;
+            padding: 0 4px;
+            font: inherit;
+            font-size: 11px;
+            color: var(--text);
+        }
+
+        .angle { color: var(--dim); align-self: center; font-variant-numeric: tabular-nums; padding: 0 4px; }
+        .count { color: var(--dim); font-variant-numeric: tabular-nums; }
+
+        .flist {
+            list-style: none;
+            margin: 0;
+            padding: 0;
+            max-height: 230px;
+            overflow-y: auto;
+            border: 1px solid var(--line);
+            border-radius: 8px;
+            background: #10141a;
+        }
+
+        .flist:empty::after {
+            content: "файлы не добавлены";
+            display: block;
+            padding: 10px;
+            color: var(--dim);
+            font-size: 12px;
+            text-align: center;
+        }
+
+        .flist, aside {
+            scrollbar-width: thin;
+            scrollbar-color: #3a4656 #10141a;
+        }
+
+        .flist::-webkit-scrollbar, aside::-webkit-scrollbar { width: 10px; }
+        .flist::-webkit-scrollbar-track, aside::-webkit-scrollbar-track { background: #10141a; }
+        .flist::-webkit-scrollbar-thumb, aside::-webkit-scrollbar-thumb {
+            background: #3a4656;
+            border-radius: 4px;
+            border: 2px solid #10141a;
+        }
+        .flist::-webkit-scrollbar-thumb:hover, aside::-webkit-scrollbar-thumb:hover { background: #4d5d72; }
+
+        .fitem {
+            display: flex;
+            align-items: baseline;
+            gap: 8px;
+            padding: 6px 9px;
+            cursor: pointer;
+            border-bottom: 1px solid #1b2129;
+            font-size: 12.5px;
+        }
+
+        .fitem:last-child { border-bottom: 0; }
+        .fitem:hover { background: #1a2129; }
+        .fitem.active { background: #1f3b5c; }
+
+        .fitem .idx { color: var(--dim); min-width: 16px; text-align: right; font-variant-numeric: tabular-nums; }
+        .fitem .nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: Consolas, monospace; }
+        .fitem .mt { color: var(--dim); white-space: nowrap; }
+
+        .hintSmall { color: var(--dim); font-size: 11.5px; }
+
+        .transport {
+            display: flex;
+            gap: 6px;
+            align-items: stretch;
+        }
+
+        .transport .tbtn {
+            flex: 0 0 auto;
+            width: 30px;
+            padding: 5px 0;
+            font-size: 13px;
+            line-height: 18px;
+            text-align: center;
+        }
+
+        .transport .tbtn.nav { width: 26px; font-size: 12px; color: #9fb4cc; }
+        .transport .tbtn.nav#prevFile { margin-left: auto; }
+        .transport .tbtn.play { flex: 1 1 auto; min-width: 38px; font-size: 14px; }
+
+        body.drop #stage { outline: 2px dashed var(--accent); outline-offset: -8px; }
+    </style>
+</head>
+
+<body>
+<div id="app">
+    <header>
+        <input type="file" id="file" accept=".ild,.ilda,.ildx" multiple hidden>
+        <div class="name" id="fileName">файл не выбран</div>
+        <div class="sub" id="fileSub"></div>
+        <div class="spacer"></div>
+        <button id="demo">Демо</button>
+    </header>
+
+    <main>
+        <div id="stage">
+            <canvas id="gl"></canvas>
+            <div id="hint">
+                <div>
+                    Нажмите здесь, на кнопку <b>«Открыть файл»</b> справа внизу<br>
+                    или перетащите в окно один либо несколько <b>.ild</b><br><br>
+                    <span style="font-size:12px">Ctrl + ↑ ↓ — переключение файлов · пробел — пауза · ← → — кадры · колесо — масштаб</span>
+                </div>
+            </div>
+            <button id="openFab" class="primary">Открыть файл</button>
+        </div>
+
+        <aside>
+            <div class="group">
+                <label>Список файлов <span id="libCount" class="count">0</span></label>
+                <div class="row tight">
+                    <button id="addFiles">Добавить файлы</button>
+                    <button id="clearList">очистить</button>
+                </div>
+                <ul id="fileList" class="flist"></ul>
+                <div class="hintSmall">Ctrl + ↑ / ↓ — переключение, Delete — убрать из списка</div>
+            </div>
+
+            <div class="group">
+                <label>Воспроизведение</label>
+                <div class="transport">
+                    <button id="first" class="tbtn" title="Первый кадр (Home)">⏮</button>
+                    <button id="prev" class="tbtn" title="Предыдущий кадр (←)">◁</button>
+                    <button id="play" class="tbtn play" title="Пуск / пауза (пробел)">▶</button>
+                    <button id="next" class="tbtn" title="Следующий кадр (→)">▷</button>
+                    <button id="last" class="tbtn" title="Последний кадр (End)">⏭</button>
+                    <button id="prevFile" class="tbtn nav" title="Предыдущий файл в списке (Ctrl + ↑)">«</button>
+                    <button id="nextFile" class="tbtn nav" title="Следующий файл в списке (Ctrl + ↓)">»</button>
+                </div>
+                <div class="hintSmall" id="fileLine">файл не выбран</div>
+                <input type="range" id="seek" min="0" max="0" value="0" step="1">
+                <div class="row">
+                    <select id="speed" title="Скорость">
+                        <option value="0.1">0,1×</option>
+                        <option value="0.25">0,25×</option>
+                        <option value="0.5">0,5×</option>
+                        <option value="1" selected>1×</option>
+                        <option value="2">2×</option>
+                        <option value="4">4×</option>
+                    </select>
+                    <select id="fps" title="Кадров в секунду">
+                        <option value="10">10 к/с</option>
+                        <option value="20">20 к/с</option>
+                        <option value="24" selected>24 к/с</option>
+                        <option value="25">25 к/с</option>
+                        <option value="30">30 к/с</option>
+                        <option value="60">60 к/с</option>
+                    </select>
+                </div>
+                <div class="row tight">
+                    <label class="check"><input type="checkbox" id="autoplay"> автозапуск</label>
+                    <label class="check"><input type="checkbox" id="loop" checked> цикл</label>
+                    <label class="check"><input type="checkbox" id="debug"> показывать переходы</label>
+                    <label class="check"><input type="checkbox" id="white"> белый</label>
+                </div>
+            </div>
+
+            <div class="group">
+                <label>Вид</label>
+                <div class="row tight">
+                    <label class="check" title="Зеркально по горизонтали: знак координаты X меняется">
+                        <input type="checkbox" id="flipX"> ↔ по горизонтали
+                    </label>
+                    <label class="check" title="Зеркально по вертикали: знак координаты Y меняется">
+                        <input type="checkbox" id="flipY"> ↕ по вертикали
+                    </label>
+                </div>
+                <div class="row tight">
+                    <button id="rot" title="Повернуть на 90° (клавиша R)">⟳ повернуть 90°</button>
+                    <span id="rotLabel" class="angle">0°</span>
+                </div>
+                <div class="row tight">
+                    <button id="reset">сбросить вид</button>
+                    <button id="fit">вписать</button>
+                </div>
+            </div>
+
+            <div class="group">
+                <label>Файл</label>
+                <div class="stats">
+                    <span>кадр</span><span id="sFrame">—</span>
+                    <span>кадров</span><span id="sFrames">—</span>
+                    <span>точек</span><span id="sPoints">—</span>
+                    <span>в кадре</span><span id="sInFrame">—</span>
+                    <span>формат</span><span id="sFormat">—</span>
+                    <span>глубина</span><span id="sZ">—</span>
+                    <span>размер</span><span id="sSize">—</span>
+                    <span>разбор</span><span id="sParse">—</span>
+                </div>
+            </div>
+        </aside>
+    </main>
+
+    <footer>
+        <span id="status">готов</span>
+        <span id="fpsLabel"></span>
+        <span style="margin-left:auto"><kbd>Ctrl</kbd><kbd>↑</kbd><kbd>↓</kbd> файлы <kbd>пробел</kbd> пауза <kbd>←</kbd><kbd>→</kbd> кадры <kbd>Home</kbd><kbd>End</kbd> края <kbd>0</kbd> вид <kbd>X</kbd><kbd>Y</kbd> отражение <kbd>R</kbd> поворот</span>
+    </footer>
+</div>
+
+<script>
+"use strict";
+
+// ---------------------------------------------------------------------------
+// Разбор .ild (выполняется в отдельном потоке)
+// ---------------------------------------------------------------------------
+const PARSE_SRC = `
+const PAL = new Uint8Array([
+255,0,0,255,16,0,255,32,0,255,48,0,255,64,0,255,80,0,255,96,0,255,112,0,
+255,128,0,255,144,0,255,160,0,255,176,0,255,192,0,255,208,0,255,224,0,255,240,0,
+255,255,0,224,255,0,192,255,0,160,255,0,128,255,0,96,255,0,64,255,0,32,255,0,
+0,255,0,0,255,36,0,255,73,0,255,109,0,255,146,0,255,182,0,255,219,0,
+255,255,0,227,255,0,198,255,0,170,255,0,142,255,0,113,255,0,85,255,0,56,
+255,0,28,255,0,0,255,32,0,255,64,0,255,96,0,255,128,0,255,160,0,255,192,0,
+255,224,0,255,255,0,255,255,32,255,255,64,255,255,96,255,255,128,255,255,160,255,
+255,192,255,255,224,255,255,255,255,255,224,224,255,192,192,255,160,160,255,128,128,
+255,96,96,255,64,64,255,32,32,0,0,0
+]);
+
+function parseIlda(ab) {
+    const dv = new DataView(ab);
+    const len = ab.byteLength;
+    let off = 0, frames = 0, points = 0;
+    let hasZ = false, bad = -1;
+    const fstart = [0];
+    const fmts = new Set();
+
+    while (off + 32 <= len) {
+        if (dv.getUint32(off) !== 0x494C4441) { bad = off; break; }
+        const fmt = dv.getUint8(off + 7);
+        const cnt = dv.getUint16(off + 24);
+        fmts.add(fmt);
+        if (fmt === 2 || fmt === 3) { off += 32 + cnt * 3; continue; }
+        const rec = fmt === 0 ? 8 : fmt === 1 ? 6 : fmt === 4 ? 10 : fmt === 5 ? 8 : -1;
+        if (rec < 0) { bad = off; break; }
+        if (cnt === 0) { off += 32; continue; }
+        if (fmt === 0 || fmt === 4) hasZ = true;
+        frames++;
+        points += cnt;
+        fstart.push(points);
+        off += 32 + cnt * rec;
+    }
+    if (bad >= 0) throw new Error("повреждённый файл: нет заголовка ILDA на смещении " + bad);
+
+    const X = new Int16Array(points);
+    const Y = new Int16Array(points);
+    const S = new Uint8Array(points);
+    const R = new Uint8Array(points);
+    const G = new Uint8Array(points);
+    const B = new Uint8Array(points);
+
+    const pal = new Uint8Array(PAL);
+    let palLen = 65;
+    off = 0;
+    let pi = 0, zPts = 0;
+    let bx0 = 32767, bx1 = -32768, by0 = 32767, by1 = -32768;
+
+    while (off + 32 <= len) {
+        const fmt = dv.getUint8(off + 7);
+        const cnt = dv.getUint16(off + 24);
+        off += 32;
+        if (fmt === 2 || fmt === 3) {
+            palLen = Math.min(cnt, 256);
+            for (let i = 0; i < palLen; i++) {
+                pal[i * 3] = dv.getUint8(off + i * 3);
+                pal[i * 3 + 1] = dv.getUint8(off + i * 3 + 1);
+                pal[i * 3 + 2] = dv.getUint8(off + i * 3 + 2);
+            }
+            off += cnt * 3;
+            continue;
+        }
+        if (cnt === 0) continue;
+        for (let i = 0; i < cnt; i++) {
+            let x, y, z = 0, st, r, g, b;
+            if (fmt === 0) {
+                x = dv.getInt16(off); y = dv.getInt16(off + 2); z = dv.getInt16(off + 4);
+                st = dv.getUint8(off + 6);
+                const ci = dv.getUint8(off + 7);
+                const p = (ci % palLen) * 3;
+                r = pal[p]; g = pal[p + 1]; b = pal[p + 2];
+                off += 8;
+            } else if (fmt === 1) {
+                x = dv.getInt16(off); y = dv.getInt16(off + 2);
+                st = dv.getUint8(off + 4);
+                const ci = dv.getUint8(off + 5);
+                const p = (ci % palLen) * 3;
+                r = pal[p]; g = pal[p + 1]; b = pal[p + 2];
+                off += 6;
+            } else if (fmt === 4) {
+                x = dv.getInt16(off); y = dv.getInt16(off + 2); z = dv.getInt16(off + 4);
+                st = dv.getUint8(off + 6);
+                r = dv.getUint8(off + 7); g = dv.getUint8(off + 8); b = dv.getUint8(off + 9);
+                off += 10;
+            } else {
+                x = dv.getInt16(off); y = dv.getInt16(off + 2);
+                st = dv.getUint8(off + 4);
+                r = dv.getUint8(off + 5); g = dv.getUint8(off + 6); b = dv.getUint8(off + 7);
+                off += 8;
+            }
+            if (z !== 0) zPts++;
+            if (!(st & 0x40)) {
+                if (x < bx0) bx0 = x; if (x > bx1) bx1 = x;
+                if (y < by0) by0 = y; if (y > by1) by1 = y;
+            }
+            X[pi] = x; Y[pi] = y; S[pi] = st; R[pi] = r; G[pi] = g; B[pi] = b;
+            pi++;
+        }
+    }
+
+    return {
+        X, Y, S, R, G, B,
+        bbox: { x0: bx0, x1: bx1, y0: by0, y1: by1 },
+        starts: Int32Array.from(fstart),
+        frames: frames, points: points,
+        formats: Array.from(fmts), hasZ: hasZ, zPts: zPts
+    };
+}
+`;
+
+const parseLocal = new Function(PARSE_SRC + "; return parseIlda;")();
+let worker = null;
+
+function getWorker() {
+    if (worker) return worker;
+    try {
+        const src = PARSE_SRC + `
+self.onmessage = function (e) {
+    try {
+        const res = parseIlda(e.data);
+        self.postMessage({ ok: true, data: res }, [res.X.buffer, res.Y.buffer, res.S.buffer,
+            res.R.buffer, res.G.buffer, res.B.buffer, res.starts.buffer]);
+    } catch (err) {
+        self.postMessage({ ok: false, error: String(err && err.message || err) });
+    }
+};`;
+        worker = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
+    } catch (e) {
+        worker = null;
+    }
+    return worker;
+}
+
+let parseChain = Promise.resolve();
+function parseInWorker(ab) {
+    const run = () => new Promise((resolve, reject) => {
+        const w = getWorker();
+        if (!w) {
+            try { resolve(parseLocal(ab)); } catch (e) { reject(e); }
+            return;
+        }
+        w.onmessage = (e) => (e.data.ok ? resolve(e.data.data) : reject(new Error(e.data.error)));
+        w.postMessage(ab, [ab]);
+    });
+    const p = parseChain.then(run, run);
+    parseChain = p.catch(() => {});
+    return p;
+}
+
+// ---------------------------------------------------------------------------
+// Состояние и шейдеры
+// ---------------------------------------------------------------------------
+const state = {
+    data: null, frame: 0, frames: 0, playing: false, acc: 0, last: 0,
+    speed: 1, fps: 24, loop: true, debug: false, white: false,
+    flipX: false, flipY: false, rot: 0, autoplay: true,
+    view: { scale: 1, ox: 0, oy: 0 },
+    drawnFrames: 0, drawnTime: 0, cacheKey: "", cacheLen: 0
+};
+
+const $ = (id) => document.getElementById(id);
+const canvas = $("gl");
+const gl = canvas.getContext("webgl", { antialias: true, alpha: false, desynchronized: true });
+
+const VS = `
+attribute vec2 aPos;
+attribute vec3 aCol;
+uniform vec2 uScale;
+uniform vec2 uOffset;
+uniform vec2 uRot;
+varying vec3 vCol;
+void main() {
+    vec2 sp = aPos * uScale;
+    vec2 rp = vec2(uRot.x * sp.x - uRot.y * sp.y, uRot.y * sp.x + uRot.x * sp.y);
+    gl_Position = vec4(rp + uOffset, 0.0, 1.0);
+    vCol = aCol;
+}`;
+
+const FS = `
+precision mediump float;
+varying vec3 vCol;
+void main() { gl_FragColor = vec4(vCol, 1.0); }`;
+
+let prog, aPos, aCol, uScale, uOffset, uRot, vbo;
+
+function compile(type, src) {
+    const sh = gl.createShader(type);
+    gl.shaderSource(sh, src);
+    gl.compileShader(sh);
+    if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+    return sh;
+}
+
+if (gl) {
+    prog = gl.createProgram();
+    gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+    gl.linkProgram(prog);
+    gl.useProgram(prog);
+    aPos = gl.getAttribLocation(prog, "aPos");
+    aCol = gl.getAttribLocation(prog, "aCol");
+    uScale = gl.getUniformLocation(prog, "uScale");
+    uOffset = gl.getUniformLocation(prog, "uOffset");
+    uRot = gl.getUniformLocation(prog, "uRot");
+    vbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.enableVertexAttribArray(aPos);
+    gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 20, 0);
+    gl.enableVertexAttribArray(aCol);
+    gl.vertexAttribPointer(aCol, 3, gl.FLOAT, false, 20, 8);
+    gl.clearColor(0, 0, 0, 1);
+} else {
+    $("status").textContent = "WebGL недоступен в этом браузере";
+}
+
+let scratch = new Float32Array(0);
+const STRIDE = 5;
+
+function buildFrame() {
+    const d = state.data;
+    if (!d) return 0;
+    const s = d.starts[state.frame];
+    const e = d.starts[state.frame + 1] !== undefined ? d.starts[state.frame + 1] : d.points;
+    const need = (e - s) * 2 * STRIDE;
+    if (scratch.length < need) scratch = new Float32Array(need * 2);
+
+    const v = scratch;
+    let n = 0;
+    for (let i = s + 1; i < e; i++) {
+        const b1 = d.S[i - 1] & 0x40;
+        const b2 = d.S[i] & 0x40;
+        if (state.debug) {
+            if (!(b1 | b2)) continue;
+        } else if (b1 | b2) {
+            continue;
+        }
+        let r, g, b;
+        if (state.white) {
+            r = g = b = 1;
+        } else if (state.debug && (b1 | b2)) {
+            r = 0.22; g = 0.3; b = 0.42;
+        } else {
+            r = d.R[i] / 255; g = d.G[i] / 255; b = d.B[i] / 255;
+        }
+        v[n++] = d.X[i - 1] / 32768; v[n++] = -d.Y[i - 1] / 32768;
+        v[n++] = r; v[n++] = g; v[n++] = b;
+        v[n++] = d.X[i] / 32768; v[n++] = -d.Y[i] / 32768;
+        v[n++] = r; v[n++] = g; v[n++] = b;
+    }
+    return n;
+}
+
+function resize() {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const w = Math.max(1, Math.floor(canvas.clientWidth * dpr));
+    const h = Math.max(1, Math.floor(canvas.clientHeight * dpr));
+    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+}
+
+function render(now) {
+    if (!gl) return;
+    resize();
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    const d = state.data;
+    if (d) {
+        const key = state.frame + "|" + (state.debug ? 1 : 0) + "|" + (state.white ? 1 : 0) + "|" + d.frames;
+        if (key !== state.cacheKey) {
+            state.cacheLen = buildFrame();
+            state.cacheKey = key;
+            if (state.cacheLen > 0) {
+                gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+                gl.bufferData(gl.ARRAY_BUFFER, scratch.subarray(0, state.cacheLen), gl.DYNAMIC_DRAW);
+            }
+        }
+        if (state.cacheLen > 0) {
+            gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+            gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 20, 0);
+            gl.vertexAttribPointer(aCol, 3, gl.FLOAT, false, 20, 8);
+            const w = canvas.width, h = canvas.height;
+            const s = state.view.scale;
+            const sx = (w >= h ? s * h / w : s) * (state.flipX ? -1 : 1);
+            const sy = (w >= h ? s : s * w / h) * (state.flipY ? -1 : 1);
+            const rad = state.rot * Math.PI / 180;
+            gl.uniform2f(uRot, Math.round(Math.cos(rad) * 1e6) / 1e6, Math.round(Math.sin(rad) * 1e6) / 1e6);
+            gl.uniform2f(uScale, sx, sy);
+            gl.uniform2f(uOffset, state.view.ox, state.view.oy);
+            gl.drawArrays(gl.LINES, 0, state.cacheLen / STRIDE);
+        }
+    }
+
+    state.drawnFrames++;
+    if (now - state.drawnTime > 500) {
+        const fps = state.drawnFrames * 1000 / (now - state.drawnTime);
+        $("fpsLabel").textContent = "отрисовка " + fps.toFixed(0) + " fps";
+        state.drawnFrames = 0;
+        state.drawnTime = now;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Проигрывание
+// ---------------------------------------------------------------------------
+function setFrame(f, fromUser) {
+    if (!state.data) return;
+    const n = state.frames;
+    if (n <= 0) return;
+    if (f < 0) f = state.loop ? n - 1 : 0;
+    if (f >= n) f = state.loop ? 0 : n - 1;
+    state.frame = f;
+    $("seek").value = String(f);
+    $("sFrame").textContent = (f + 1) + " / " + n;
+    const d = state.data;
+    const cnt = (d.starts[f + 1] !== undefined ? d.starts[f + 1] : d.points) - d.starts[f];
+    $("sInFrame").textContent = cnt.toLocaleString("ru-RU");
+    if (fromUser) state.acc = 0;
+}
+
+function setPlaying(on) {
+    state.playing = on;
+    $("play").textContent = on ? "❚❚" : "▶";
+    $("play").title = on ? "Пауза (пробел)" : "Пуск (пробел)";
+}
+
+function tick(now) {
+    requestAnimationFrame(tick);
+    const dt = state.last ? now - state.last : 16;
+    state.last = now;
+    if (state.playing && state.data) {
+        state.acc += dt * state.speed;
+        const step = 1000 / state.fps;
+        if (state.acc >= step) {
+            const advance = Math.floor(state.acc / step);
+            state.acc -= advance * step;
+            let f = state.frame + advance;
+            const n = state.frames;
+            if (f >= n) {
+                if (state.loop) f = f % n;
+                else { f = n - 1; setPlaying(false); }
+            }
+            setFrame(f, false);
+        }
+    }
+    render(now);
+}
+
+// ---------------------------------------------------------------------------
+// Список файлов
+// ---------------------------------------------------------------------------
+const lib = [];
+let current = -1;
+
+function escapeHtml(s) {
+    return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+}
+
+function fmtSize(b) {
+    return b >= 1048576 ? (b / 1048576).toFixed(2) + " МБ" : Math.max(1, Math.round(b / 1024)) + " КБ";
+}
+
+function renderList() {
+    const ul = $("fileList");
+    ul.innerHTML = "";
+    lib.forEach((it, i) => {
+        const li = document.createElement("li");
+        li.className = "fitem" + (i === current ? " active" : "");
+        li.dataset.i = String(i);
+        const mb = fmtSize(it.size);
+        const meta = it.data ? it.frames + " к. · " + mb : mb;
+        li.innerHTML = '<span class="idx">' + (i + 1) + '</span><span class="nm">' +
+            escapeHtml(it.name) + '</span><span class="mt">' + meta + "</span>";
+        ul.appendChild(li);
+    });
+    $("libCount").textContent = String(lib.length);
+    updateFileLine();
+    const active = ul.querySelector(".fitem.active");
+    if (active) active.scrollIntoView({ block: "nearest" });
+}
+
+function updateFileLine() {
+    const el = $("fileLine");
+    if (!el) return;
+    if (current < 0 || !lib.length) { el.textContent = "файл не выбран"; return; }
+    el.textContent = "файл " + (current + 1) + " из " + lib.length + " · " + lib[current].name;
+}
+
+function trimCache(keep) {
+    let totalPts = 0;
+    lib.forEach((it) => { if (it.data) totalPts += it.points; });
+    for (let i = 0; i < lib.length && totalPts > 20000000; i++) {
+        if (i === keep || !lib[i].data) continue;
+        totalPts -= lib[i].points;
+        lib[i].data = null;
+    }
+}
+
+function showData(res, name, bytes, ms) {
+    state.data = res;
+    state.frames = res.frames;
+    state.frame = 0;
+    state.acc = 0;
+    state.view = { scale: 1, ox: 0, oy: 0 };
+    state.cacheKey = "";
+    state.cacheLen = 0;
+
+    $("fileName").textContent = name;
+    $("fileSub").textContent = fmtSize(bytes);
+    $("hint").classList.add("hidden");
+    $("seek").max = String(Math.max(0, res.frames - 1));
+    $("sFrames").textContent = res.frames.toLocaleString("ru-RU");
+    $("sPoints").textContent = res.points.toLocaleString("ru-RU");
+    $("sFormat").textContent = res.formats.join(", ") + (res.hasZ ? "" : " · 2D");
+    $("sZ").textContent = res.zPts ? res.zPts.toLocaleString("ru-RU") + " точек" : "Z = 0";
+    $("sSize").textContent = fmtSize(bytes);
+    $("sParse").textContent = ms != null && ms > 0 ? Math.round(ms) + " мс" : "из кэша";
+    $("status").textContent = "загружено: " + res.frames + " кадров, " +
+        res.points.toLocaleString("ru-RU") + " точек";
+    setFrame(0, true);
+    if (pendingFrame !== null) {
+        setFrame(Math.min(pendingFrame, Math.max(0, res.frames - 1)), true);
+        pendingFrame = null;
+    }
+    if (state.rot) applyFit();
+    setPlaying(state.autoplay && res.frames > 1);
+}
+
+function showItem(it) {
+    showData(it.data, it.name, it.size, it.parseMs);
+    if (it.lastFrame) setFrame(Math.min(it.lastFrame, state.frames - 1), true);
+}
+
+function selectIndex(i) {
+    if (i < 0 || i >= lib.length) return;
+    if (current >= 0 && lib[current] && lib[current].data && state.data === lib[current].data) {
+        lib[current].lastFrame = state.frame;
+    }
+    current = i;
+    renderList();
+    const it = lib[i];
+    if (!it.file) return;
+    if (it.data) { showItem(it); return; }
+    $("status").textContent = "читаю " + it.name + "…";
+    const t0 = performance.now();
+    it.file.arrayBuffer()
+        .then((ab) => parseInWorker(ab))
+        .then((res) => {
+            it.data = res;
+            it.frames = res.frames;
+            it.points = res.points;
+            it.parseMs = performance.now() - t0;
+            trimCache(i);
+            renderList();
+            if (current === i) showItem(it);
+        })
+        .catch((err) => { $("status").textContent = "ошибка: " + err.message; });
+}
+
+function addFiles(files) {
+    let first = -1;
+    for (const f of files) {
+        if (lib.some((it) => it.name === f.name && it.size === f.size)) continue;
+        lib.push({ name: f.name, size: f.size, file: f, data: null, frames: 0,
+            points: 0, parseMs: null, lastFrame: 0 });
+        if (first < 0) first = lib.length - 1;
+    }
+    renderList();
+    if (current < 0 && first >= 0) selectIndex(first);
+}
+
+function removeCurrent() {
+    if (current < 0) return;
+    lib.splice(current, 1);
+    if (!lib.length) { current = -1; renderList(); return; }
+    current = Math.min(current, lib.length - 1);
+    renderList();
+    selectIndex(current);
+}
+
+function loadPath(url, name) {
+    fetch(url).then((r) => r.arrayBuffer())
+        .then((ab) => addFiles([new File([ab], name, { type: "application/octet-stream" })]))
+        .catch((e) => { $("status").textContent = "не удалось прочитать: " + e.message; });
+}
+
+// ---------------------------------------------------------------------------
+// Демонстрационный файл
+// ---------------------------------------------------------------------------
+function demoBuffer() {
+    const FRAMES = 60, PTS = 300;
+    const buf = new ArrayBuffer(FRAMES * (32 + PTS * 8) + 32);
+    const dv = new DataView(buf);
+    let off = 0;
+    const put = (fmt, name, count, fnum, total) => {
+        dv.setUint32(off, 0x494C4441);
+        dv.setUint8(off + 7, fmt);
+        const enc = new TextEncoder().encode(name);
+        for (let i = 0; i < 8; i++) dv.setUint8(off + 8 + i, i < enc.length ? enc[i] : 0);
+        dv.setUint16(off + 24, count);
+        dv.setUint16(off + 26, fnum);
+        dv.setUint16(off + 28, total);
+        dv.setUint8(off + 30, 0);
+        off += 32;
+    };
+    for (let f = 0; f < FRAMES; f++) {
+        put(0, "DEMO", PTS, f, FRAMES);
+        const a = f / FRAMES * Math.PI * 2;
+        for (let i = 0; i < PTS; i++) {
+            const t = i / PTS;
+            let x, y, blank = 0;
+            if (i < PTS * 0.5) {
+                const ang = t * Math.PI * 4 + a;
+                x = Math.cos(ang) * 18000 * (0.4 + 0.6 * t);
+                y = Math.sin(ang) * 18000 * (0.4 + 0.6 * t);
+            } else {
+                const ang = t * Math.PI * 2 + a;
+                x = Math.cos(ang) * 9000;
+                y = Math.sin(ang) * 9000;
+                if (i === Math.floor(PTS * 0.5)) blank = 1;
+            }
+            let st = blank ? 0x40 : 0;
+            if (i === PTS - 1) st |= 0x80;
+            dv.setInt16(off, Math.round(x));
+            dv.setInt16(off + 2, Math.round(y));
+            dv.setInt16(off + 4, 0);
+            dv.setUint8(off + 6, st);
+            dv.setUint8(off + 7, 56);
+            off += 8;
+        }
+    }
+    put(0, "End", 0, FRAMES, FRAMES);
+    return buf;
+}
+
+// ---------------------------------------------------------------------------
+// Вид: отражения, поворот, вписывание
+// ---------------------------------------------------------------------------
+function bboxSize(rot) {
+    const b = state.data && state.data.bbox;
+    if (!b || b.x1 < b.x0) return [2, 2];
+    const W = (b.x1 - b.x0) / 32768;
+    const H = (b.y1 - b.y0) / 32768;
+    return (Math.abs(rot) % 180) === 90 ? [H, W] : [W, H];
+}
+
+function fitScale(rot) {
+    const wh = bboxSize(rot);
+    return 2 / Math.max(wh[0], wh[1], 1e-6);
+}
+
+function applyFit() {
+    state.view = { scale: fitScale(state.rot), ox: 0, oy: 0 };
+}
+
+function rotate90() {
+    state.rot = (state.rot + 90) % 360;
+    const fit = fitScale(state.rot);
+    if (state.view.scale > fit) state.view.scale = fit;
+    state.view.ox = 0;
+    state.view.oy = 0;
+    $("rotLabel").textContent = state.rot + "°";
+}
+
+function resetView(clearFlips) {
+    state.view = { scale: 1, ox: 0, oy: 0 };
+    if (clearFlips) {
+        state.rot = 0;
+        state.flipX = false;
+        state.flipY = false;
+        $("flipX").checked = false;
+        $("flipY").checked = false;
+        $("rotLabel").textContent = "0°";
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Управление
+// ---------------------------------------------------------------------------
+$("openFab").addEventListener("click", () => $("file").click());
+$("hint").addEventListener("click", () => $("file").click());
+$("addFiles").addEventListener("click", () => $("file").click());
+$("clearList").addEventListener("click", () => {
+    lib.length = 0;
+    current = -1;
+    renderList();
+});
+$("prevFile").addEventListener("click", () => { selectIndex(current - 1); });
+$("nextFile").addEventListener("click", () => { selectIndex(current + 1); });
+$("file").addEventListener("change", (e) => {
+    if (e.target.files && e.target.files.length) addFiles(e.target.files);
+    e.target.value = "";
+});
+$("fileList").addEventListener("click", (e) => {
+    const li = e.target.closest(".fitem");
+    if (!li) return;
+    selectIndex(parseInt(li.dataset.i, 10));
+});
+$("demo").addEventListener("click", () => {
+    addFiles([new File([demoBuffer()], "demo.ild", { type: "application/octet-stream" })]);
+});
+
+$("play").addEventListener("click", () => setPlaying(!state.playing));
+$("prev").addEventListener("click", () => { setPlaying(false); setFrame(state.frame - 1, true); });
+$("next").addEventListener("click", () => { setPlaying(false); setFrame(state.frame + 1, true); });
+$("first").addEventListener("click", () => { setPlaying(false); setFrame(0, true); });
+$("last").addEventListener("click", () => { setPlaying(false); setFrame(state.frames - 1, true); });
+
+$("seek").addEventListener("input", (e) => { setPlaying(false); setFrame(parseInt(e.target.value, 10) || 0, true); });
+$("speed").addEventListener("change", (e) => { state.speed = parseFloat(e.target.value); });
+$("fps").addEventListener("change", (e) => { state.fps = parseInt(e.target.value, 10); });
+$("loop").addEventListener("change", (e) => { state.loop = e.target.checked; });
+$("debug").addEventListener("change", (e) => { state.debug = e.target.checked; });
+$("white").addEventListener("change", (e) => { state.white = e.target.checked; });
+
+const AUTOPLAY_KEY = "ildViewer.autoplay";
+try {
+    state.autoplay = localStorage.getItem(AUTOPLAY_KEY) !== "0";
+} catch (e) {
+    state.autoplay = true;
+}
+$("autoplay").checked = state.autoplay;
+$("autoplay").addEventListener("change", (e) => {
+    state.autoplay = e.target.checked;
+    try { localStorage.setItem(AUTOPLAY_KEY, state.autoplay ? "1" : "0"); } catch (err) { /* приватный режим */ }
+    if (state.autoplay && state.data && state.frames > 1) setPlaying(true);
+});
+$("flipX").addEventListener("change", (e) => { state.flipX = e.target.checked; });
+$("flipY").addEventListener("change", (e) => { state.flipY = e.target.checked; });
+$("rot").addEventListener("click", rotate90);
+$("reset").addEventListener("click", () => resetView(true));
+$("fit").addEventListener("click", applyFit);
+
+window.addEventListener("keydown", (e) => {
+    if (e.target && /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+    if (e.ctrlKey && (e.code === "ArrowUp" || e.code === "ArrowDown")) {
+        e.preventDefault();
+        selectIndex(current + (e.code === "ArrowDown" ? 1 : -1));
+        return;
+    }
+    if (e.code === "Delete") { e.preventDefault(); removeCurrent(); return; }
+    if (e.code === "Space") { e.preventDefault(); setPlaying(!state.playing); }
+    else if (e.code === "ArrowLeft") { e.preventDefault(); setPlaying(false); setFrame(state.frame - (e.shiftKey ? 10 : 1), true); }
+    else if (e.code === "ArrowRight") { e.preventDefault(); setPlaying(false); setFrame(state.frame + (e.shiftKey ? 10 : 1), true); }
+    else if (e.code === "Home") { setPlaying(false); setFrame(0, true); }
+    else if (e.code === "End") { setPlaying(false); setFrame(state.frames - 1, true); }
+    else if (e.code === "Digit0") { resetView(false); }
+    else if (e.code === "KeyX") { state.flipX = !state.flipX; $("flipX").checked = state.flipX; }
+    else if (e.code === "KeyY") { state.flipY = !state.flipY; $("flipY").checked = state.flipY; }
+    else if (e.code === "KeyR") { rotate90(); }
+    else if (e.code === "KeyF") {
+        if (!document.fullscreenElement) document.documentElement.requestFullscreen();
+        else document.exitFullscreen();
+    }
+});
+
+let drag = null;
+canvas.addEventListener("mousedown", (e) => {
+    drag = { x: e.clientX, y: e.clientY, ox: state.view.ox, oy: state.view.oy };
+    canvas.classList.add("dragging");
+});
+window.addEventListener("mousemove", (e) => {
+    if (!drag) return;
+    state.view.ox = drag.ox + (e.clientX - drag.x) / canvas.clientWidth * 2;
+    state.view.oy = drag.oy - (e.clientY - drag.y) / canvas.clientHeight * 2;
+});
+window.addEventListener("mouseup", () => { drag = null; canvas.classList.remove("dragging"); });
+canvas.addEventListener("dblclick", () => resetView(false));
+
+canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const rect = canvas.getBoundingClientRect();
+    const mx = (e.clientX - rect.left) / rect.width * 2 - 1;
+    const my = 1 - (e.clientY - rect.top) / rect.height * 2;
+    const old = state.view.scale;
+    const s = Math.min(40, Math.max(0.2, old * Math.exp(-e.deltaY * 0.0015)));
+    if (s === old) return;
+    state.view.ox = mx - (mx - state.view.ox) * (s / old);
+    state.view.oy = my - (my - state.view.oy) * (s / old);
+    state.view.scale = s;
+}, { passive: false });
+
+["dragenter", "dragover"].forEach((ev) => {
+    window.addEventListener(ev, (e) => { e.preventDefault(); document.body.classList.add("drop"); });
+});
+["dragleave", "drop"].forEach((ev) => {
+    window.addEventListener(ev, (e) => { e.preventDefault(); document.body.classList.remove("drop"); });
+});
+window.addEventListener("drop", (e) => {
+    const files = e.dataTransfer && e.dataTransfer.files;
+    if (files && files.length) addFiles(files);
+});
+
+// ---------------------------------------------------------------------------
+// Старт
+// ---------------------------------------------------------------------------
+let pendingFrame = null;
+const q = new URLSearchParams(location.search);
+if (q.get("frame")) pendingFrame = parseInt(q.get("frame"), 10);
+if (q.get("flipx")) { state.flipX = true; $("flipX").checked = true; }
+if (q.get("flipy")) { state.flipY = true; $("flipY").checked = true; }
+if (q.get("rot")) {
+    state.rot = ((parseInt(q.get("rot"), 10) || 0) % 360 + 360) % 360;
+    $("rotLabel").textContent = state.rot + "°";
+}
+if (q.get("file")) {
+    q.get("file").split("|").forEach((p) => {
+        if (p) loadPath(p, p.split(/[\\/]/).pop());
+    });
+}
+
+requestAnimationFrame(tick);
+</script>
+</body>
+
+</html>
