@@ -47,8 +47,9 @@
 <div id="app">
   <header>
     <label class="pick">Открыть<input id="file" type="file" accept=".ild,.ILD,application/octet-stream" multiple></label>
+    <label class="pick" style="padding:10px 12px;font-size:14px">Плейлист<input id="prg" type="file" accept=".prg,.PRG,text/plain"></label>
+    <label class="pick" style="padding:10px 12px;font-size:14px">Папка<input id="dir" type="file" webkitdirectory multiple></label>
     <button id="btnList" class="pick" style="flex:0 0 auto;padding:10px 12px;font-size:14px">Файлы</button>
-    <span class="name" id="name">файл не выбран</span>
   </header>
 
   <div id="stage">
@@ -158,6 +159,8 @@ const st = {
   auto: true,
   last: 0,
   acc: 0,
+  playlist: null,
+  repeatsLeft: 1,
 };
 
 const cv = document.getElementById("cv");
@@ -235,8 +238,9 @@ function tick(t) {
   while (st.acc >= step) { st.acc -= step; st.frame++; advanced = true; }
   if (advanced) {
     if (st.frame >= st.frames.length) {
-      if (st.auto && st.files.length > 1) { nextFile(); return; }
-      st.frame = 0;
+      if (st.repeatsLeft > 1) { st.repeatsLeft--; st.frame = 0; }
+      else if (st.auto && st.files.length > 1) { nextFile(); return; }
+      else st.frame = 0;
     }
     updateMeta();
   }
@@ -249,6 +253,7 @@ function loadBuffer(name, buf) {
   if (!frames.length) { alert("Не удалось прочитать " + name); return; }
   st.frames = frames;
   st.frame = 0;
+  st.repeatsLeft = 1;
   st.acc = 0;
   st.last = 0;
   nameEl.textContent = name;
@@ -258,15 +263,54 @@ function loadBuffer(name, buf) {
   ui.refreshList();
 }
 
+function parsePrgText(text) {
+  const out = [];
+  for (const raw of String(text).split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line[0] === ";" || line[0] === "#") continue;
+    const parts = line.split(",").map(s => s.trim());
+    if (!/\.ild$/i.test(parts[0])) continue;
+    const rep = parseInt(parts[2], 10);
+    out.push({ name: parts[0], repeats: rep > 0 ? rep : 1 });
+  }
+  return out;
+}
+
+async function applyPrg(file) {
+  const text = await file.text();
+  const entries = parsePrgText(text);
+  if (!entries.length) { alert("В " + file.name + " нет строк с .ild"); return; }
+  const byName = new Map();
+  st.files.forEach(f => byName.set(f.name.toLowerCase(), f));
+  const order = [];
+  const missing = [];
+  for (const e of entries) {
+    const f = byName.get(e.name.toLowerCase());
+    if (f) { f.repeats = e.repeats; order.push(f); }
+    else missing.push(e.name);
+  }
+  if (!order.length) { alert("Ни одного файла из плейлиста не найдено"); return; }
+  st.files = order;
+  st.index = 0;
+  st.playlist = file.name;
+  loadBuffer(order[0].name, order[0].buf);
+  ui.refreshList();
+  if (missing.length) {
+    alert("Плейлист " + file.name + "\nФайлов: " + order.length + " из " + entries.length +
+          "\nНе найдены: " + missing.slice(0, 5).join(", "));
+  }
+}
+
 async function addFiles(fileList) {
   const files = Array.from(fileList).filter(f => /\.ild$/i.test(f.name));
   if (!files.length) return;
   for (const f of files) {
     const buf = await f.arrayBuffer();
-    st.files.push({ name: f.name, buf });
+    st.files.push({ name: f.name, buf, repeats: 1 });
   }
   st.index = st.files.length - files.length;
   const cur = st.files[st.index];
+  st.repeatsLeft = cur.repeats > 0 ? cur.repeats : 1;
   loadBuffer(cur.name, cur.buf);
 }
 
@@ -296,6 +340,23 @@ function setPlay(on) {
 }
 
 $("file").addEventListener("change", e => { addFiles(e.target.files); e.target.value = ""; });
+
+$("prg").addEventListener("change", async e => {
+  const f = e.target.files && e.target.files[0];
+  e.target.value = "";
+  if (f) await applyPrg(f);
+});
+
+$("dir").addEventListener("change", async e => {
+  const files = Array.from(e.target.files || []);
+  e.target.value = "";
+  if (!files.length) return;
+  const ilds = files.filter(f => /\.ild$/i.test(f.name));
+  const prgs = files.filter(f => /\.prg$/i.test(f.name));
+  if (ilds.length) await addFiles(ilds);
+  if (prgs.length) await applyPrg(prgs[0]);
+  else if (ilds.length) alert("Загружено файлов: " + ilds.length + "\nПлейлист .prg в папке не найден");
+});
 
 $("bPlay").addEventListener("click", () => setPlay(!st.playing));
 $("bPrev").addEventListener("click", () => { setPlay(false); setFrame(st.frame - 1); });
