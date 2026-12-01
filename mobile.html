@@ -53,12 +53,12 @@
     <label class="pick">Открыть<input id="file" type="file" accept=".ild,.ilda,.ildx" multiple></label>
     <button id="btnList" class="pick" style="flex:0 0 auto;padding:10px 12px;font-size:14px">Файлы</button>
   </header>
-  <div id="maskRow"><span>маска</span><input id="mask" value="*.ild, *.ilda, *.ildx" spellcheck="false"></div>
+  <div id="maskRow"><span>маска</span><input id="mask" value="*.ild" spellcheck="false"></div>
 
   <div id="stage">
     <canvas id="cv"></canvas>
     <div id="meta" hidden></div>
-    <div id="hint">Перетащите сюда .ild —<br>или нажмите «Открыть»<br><span style="font-size:11px;opacity:.55">сборка 3 · только .ild</span></div>
+    <div id="hint">Перетащите сюда .ild —<br>или нажмите «Открыть»<br><span style="font-size:11px;opacity:.55">сборка 4 · только .ild</span></div>
     <div id="list"><div class="close"><button onclick="ui.closeList()">Закрыть</button></div><div id="items"></div></div>
   </div>
 
@@ -313,10 +313,9 @@ function applyMask() {
   });
   const accept = items.length ? items.join(",") : ".ild";
   $("file").setAttribute("accept", accept);
-  try { localStorage.setItem("ildMask", raw); } catch (_) {}
 }
+try { localStorage.removeItem("ildMask"); } catch (_) {}
 $("mask").addEventListener("change", applyMask);
-try { const s = localStorage.getItem("ildMask"); if (s) $("mask").value = s; } catch (_) {}
 applyMask();
 
 $("bPlay").addEventListener("click", () => setPlay(!st.playing));
