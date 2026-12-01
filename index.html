@@ -948,6 +948,18 @@ async function loadPrgFile(file) {
             return;
         }
         applyPrg(entries, file.name);
+        // Если файлов не хватает — сразу предлагаем выбрать папку (диалог откроется
+        // в последней папке, то есть обычно там же, откуда взят .prg).
+        if (!lib.length && window.showDirectoryPicker) {
+            try {
+                const dh = await window.showDirectoryPicker({ mode: "read" });
+                await loadFromDirectory(dh);
+            } catch (err) {
+                if (err && err.name !== "AbortError") {
+                    $("status").textContent = "папка не выбрана: " + err.message;
+                }
+            }
+        }
     } catch (err) {
         $("status").textContent = "не удалось прочитать плейлист: " + err.message;
     }
