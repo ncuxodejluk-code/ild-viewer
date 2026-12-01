@@ -249,7 +249,7 @@
                     Нажмите здесь, на кнопку <b>«Открыть файл»</b> справа внизу<br>
                     или перетащите в окно один либо несколько <b>.ild</b><br><br>
                     <span style="font-size:12px">Ctrl + ↑ ↓ — переключение файлов · пробел — пауза · ← → — кадры · колесо — масштаб</span><br>
-                    <span style="font-size:11px;opacity:.6">сборка 3 · только .ild</span>
+                    <span style="font-size:11px;opacity:.6">сборка 4 · только .ild</span>
                 </div>
             </div>
             <button id="openFab" class="primary">Открыть файл</button>
@@ -264,7 +264,7 @@
                 </div>
                 <div class="row tight">
                     <label class="maskWrap" title="Какие файлы показывать в диалоге выбора">
-                        маска <input id="mask" value="*.ild, *.ilda, *.ildx" spellcheck="false">
+                        маска <input id="mask" value="*.ild" spellcheck="false">
                     </label>
                 </div>
                 <ul id="fileList" class="flist"></ul>
@@ -965,13 +965,10 @@ function applyMask() {
     });
     const accept = items.length ? items.join(",") : ".ild";
     $("file").setAttribute("accept", accept);
-    try { localStorage.setItem("ildMask", raw); } catch (err) {}
 }
+// сохранённую маску больше не применяем — берём значение по умолчанию
+try { localStorage.removeItem("ildMask"); } catch (err) {}
 $("mask").addEventListener("change", applyMask);
-try {
-    const saved = localStorage.getItem("ildMask");
-    if (saved) $("mask").value = saved;
-} catch (err) {}
 applyMask();
 $("fileList").addEventListener("click", (e) => {
     const li = e.target.closest(".fitem");
