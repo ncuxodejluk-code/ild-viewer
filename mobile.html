@@ -289,7 +289,11 @@ async function applyPrg(file) {
     if (f) { f.repeats = e.repeats; order.push(f); }
     else missing.push(e.name);
   }
-  if (!order.length) { alert("Ни одного файла из плейлиста не найдено"); return; }
+  if (!order.length) {
+    alert("Файлы плейлиста " + file.name + " не загружены.\n" +
+          "Нажмите «Папка» и выберите папку, где лежит этот .prg — файлы подтянутся из неё.");
+    return;
+  }
   st.files = order;
   st.index = 0;
   st.playlist = file.name;
@@ -351,6 +355,8 @@ $("dir").addEventListener("change", async e => {
   const files = Array.from(e.target.files || []);
   e.target.value = "";
   if (!files.length) return;
+  st.files = [];
+  st.index = -1;
   const ilds = files.filter(f => /\.ild$/i.test(f.name));
   const prgs = files.filter(f => /\.prg$/i.test(f.name));
   if (ilds.length) await addFiles(ilds);
