@@ -18,10 +18,6 @@
   .pick { background: #1a2331; border: 1px solid #2a3444; color: #e8edf5; border-radius: 10px;
     padding: 10px 14px; font-size: 14px; font-weight: 600; }
   .pick input { display: none; }
-  #maskRow { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid #1d2530;
-    font-size: 12px; color: #7c8ba1; }
-  #maskRow input { flex: 1; min-width: 0; background: #131a24; color: #e8edf5; border: 1px solid #2a3444;
-    border-radius: 8px; padding: 7px 9px; font-size: 12px; }
   #stage { flex: 1; position: relative; background: #000; touch-action: pan-y; }
   #cv { display: block; width: 100%; height: 100%; }
   #hint { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
@@ -50,15 +46,15 @@
 <body>
 <div id="app">
   <header>
-    <label class="pick">Открыть<input id="file" type="file" accept=".ild,.ilda,.ildx" multiple></label>
+    <label class="pick">Открыть<input id="file" type="file" accept=".ild,.ILD,application/octet-stream" multiple></label>
     <button id="btnList" class="pick" style="flex:0 0 auto;padding:10px 12px;font-size:14px">Файлы</button>
+    <span class="name" id="name">файл не выбран</span>
   </header>
-  <div id="maskRow"><span>маска</span><input id="mask" value="*.ild" spellcheck="false"></div>
 
   <div id="stage">
     <canvas id="cv"></canvas>
     <div id="meta" hidden></div>
-    <div id="hint">Перетащите сюда .ild —<br>или нажмите «Открыть»<br><span style="font-size:11px;opacity:.55">сборка 4 · только .ild</span></div>
+    <div id="hint">Перетащите сюда .ild —<br>или нажмите «Открыть»</div>
     <div id="list"><div class="close"><button onclick="ui.closeList()">Закрыть</button></div><div id="items"></div></div>
   </div>
 
@@ -299,24 +295,7 @@ function setPlay(on) {
   st.acc = 0;
 }
 
-$("file").addEventListener("change", async e => {
-  const all = Array.from(e.target.files || []);
-  e.target.value = "";
-  if (all.length) await addFiles(all);
-});
-
-function applyMask() {
-  const raw = ($("mask").value || "").trim();
-  const items = raw.split(/[,;\s]+/).filter(Boolean).map(s => {
-    const n = s.replace(/^\*/, "");
-    return n.startsWith(".") ? n : "." + n;
-  });
-  const accept = items.length ? items.join(",") : ".ild";
-  $("file").setAttribute("accept", accept);
-}
-try { localStorage.removeItem("ildMask"); } catch (_) {}
-$("mask").addEventListener("change", applyMask);
-applyMask();
+$("file").addEventListener("change", e => { addFiles(e.target.files); e.target.value = ""; });
 
 $("bPlay").addEventListener("click", () => setPlay(!st.playing));
 $("bPrev").addEventListener("click", () => { setPlay(false); setFrame(st.frame - 1); });
