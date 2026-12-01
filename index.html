@@ -847,6 +847,9 @@ function addFiles(files) {
 // ---------------------------------------------------------------------------
 const playlist = [];
 let playlistName = "";
+let dirHandle = null;                       // выбранная папка (File System Access API)
+const dirFiles = new Map();                 // имя в нижнем регистре -> File из этой папки
+let pendingPrg = null;                      // плейлист, который ждёт файлы из папки
 
 function parsePrgText(text) {
     const out = [];
@@ -867,9 +870,29 @@ function parsePrgText(text) {
     return out;
 }
 
+function libHas(name) {
+    const low = name.toLowerCase();
+    return lib.some((it) => it.name.toLowerCase() === low);
+}
+
+function adoptFromDir(entries, onlyMissing) {
+    const add = [];
+    for (const e of entries) {
+        if (onlyMissing && libHas(e.name)) continue;
+        if (libHas(e.name)) continue;
+        const f = dirFiles.get(e.name.toLowerCase());
+        if (f) add.push(f);
+    }
+    if (add.length) addFiles(add);
+    return add.length;
+}
+
 function applyPrg(entries, name) {
     playlist.length = 0;
     playlistName = name || "плейлист";
+    pendingPrg = { entries, name: playlistName };
+    // недостающие файлы пробуем взять из выбранной папки
+    const took = adoptFromDir(entries, true);
     const byName = new Map();
     lib.forEach((it) => byName.set(it.name.toLowerCase(), it));
     const order = [];
@@ -892,12 +915,18 @@ function applyPrg(entries, name) {
     const info = $("prgInfo");
     if (info) {
         info.textContent = "плейлист " + playlistName + ": " + order.length + " файлов" +
+            (took ? " (+" + took + " из папки)" : "") +
             (missing.length ? " · нет " + missing.length + ": " + missing.slice(0, 3).join(", ") : "");
     }
     const totalSec = order.reduce((s, it) => s + (it.frames ? it.frames * (it.repeats || 1) / 24 : 0), 0);
-    $("status").textContent = "плейлист " + playlistName + ": файлов " + order.length + " из " + entries.length +
-        (missing.length ? ", отсутствуют: " + missing.join(", ") : "") +
+    let msg = "плейлист " + playlistName + ": в списке " + order.length + " из " + entries.length +
+        (took ? ", подтянуто из папки " + took : "") +
         (totalSec ? ", длительность ≈ " + totalSec.toFixed(1) + " с" : "");
+    if (missing.length) {
+        msg += ". Не найдены: " + missing.join(", ") +
+            (dirHandle ? "" : " — нажмите «Папка» и выберите папку с этим плейлистом");
+    }
+    $("status").textContent = msg;
     if (lib.length) selectIndex(0);
 }
 
@@ -912,6 +941,45 @@ async function loadPrgFile(file) {
         applyPrg(entries, file.name);
     } catch (err) {
         $("status").textContent = "не удалось прочитать плейлист: " + err.message;
+    }
+}
+
+// Читает папку целиком: все .ild добавляет в список, найденный .prg применяет.
+async function loadFromDirectory(dh) {
+    dirHandle = dh;
+    dirFiles.clear();
+    const ilds = [];
+    const prgs = [];
+    for await (const entry of dh.values()) {
+        if (entry.kind !== "file") continue;
+        const f = await entry.getFile();
+        dirFiles.set(f.name.toLowerCase(), f);
+        if (/\.ild$/i.test(f.name)) ilds.push(f);
+        else if (/\.prg$/i.test(f.name)) prgs.push(f);
+    }
+    if (ilds.length) addFiles(ilds);
+    const prg = prgs.find((p) => pendingPrg && p.name === pendingPrg.name) || prgs[0];
+    if (prg) {
+        await loadPrgFile(prg);
+    } else {
+        $("status").textContent = ilds.length
+            ? "загружено файлов: " + ilds.length + " (плейлист .prg в папке не найден)"
+            : "в выбранной папке нет .ild";
+    }
+}
+
+// Обход папки, перетащенной в окно (Drag and Drop).
+async function walkEntry(entry, out) {
+    if (!entry) return;
+    if (entry.isFile) {
+        const f = await new Promise((res, rej) => entry.file(res, rej));
+        out.push(f);
+        return;
+    }
+    if (entry.isDirectory) {
+        const reader = entry.createReader();
+        const batch = await new Promise((res, rej) => reader.readEntries(res, rej));
+        for (const e of batch) await walkEntry(e, out);
     }
 }
 
@@ -1043,18 +1111,34 @@ $("prgFile").addEventListener("change", (e) => {
     if (f) loadPrgFile(f);
     e.target.value = "";
 });
-$("addDir").addEventListener("click", () => $("dirInput").click());
-$("dirInput").addEventListener("change", (e) => {
+$("addDir").addEventListener("click", async () => {
+    if (window.showDirectoryPicker) {
+        try {
+            const dh = await window.showDirectoryPicker({ mode: "read" });
+            await loadFromDirectory(dh);
+            return;
+        } catch (err) {
+            if (err && err.name === "AbortError") return;   // пользователь закрыл выбор
+        }
+    }
+    $("dirInput").click();
+});
+$("dirInput").addEventListener("change", async (e) => {
     const files = Array.from(e.target.files || []);
     e.target.value = "";
     if (!files.length) return;
+    dirFiles.clear();
+    files.forEach((f) => dirFiles.set(f.name.toLowerCase(), f));
     const ilds = files.filter((f) => /\.ild$/i.test(f.name));
     const prgs = files.filter((f) => /\.prg$/i.test(f.name));
     if (ilds.length) addFiles(ilds);
-    if (prgs.length) {
-        loadPrgFile(prgs[0]);
-    } else if (ilds.length) {
-        $("status").textContent = "загружено файлов: " + ilds.length + " (плейлист .prg в папке не найден)";
+    const prg = prgs.find((p) => pendingPrg && p.name === pendingPrg.name) || prgs[0];
+    if (prg) {
+        await loadPrgFile(prg);
+    } else {
+        $("status").textContent = ilds.length
+            ? "загружено файлов: " + ilds.length + " (плейлист .prg в папке не найден)"
+            : "в выбранной папке нет .ild";
     }
 });
 $("fileList").addEventListener("click", (e) => {
@@ -1162,6 +1246,30 @@ window.addEventListener("drop", (e) => {
         if (prgs.length) loadPrgFile(prgs[0]);
         else if (!ilds.length) addFiles(all);
     }
+});
+
+// Перетаскивание папки: обходим дерево и берём оттуда всё сразу.
+["drop"].forEach((ev) => {
+    window.addEventListener(ev, async (e) => {
+        const items = e.dataTransfer && e.dataTransfer.items;
+        if (!items || !items.length) return;
+        const entries = [];
+        for (const it of items) {
+            const entry = it.webkitGetAsEntry && it.webkitGetAsEntry();
+            if (entry && entry.isDirectory) entries.push(entry);
+        }
+        if (!entries.length) return;
+        e.preventDefault();
+        const files = [];
+        for (const en of entries) await walkEntry(en, files);
+        if (!files.length) return;
+        dirFiles.clear();
+        files.forEach((f) => dirFiles.set(f.name.toLowerCase(), f));
+        const ilds = files.filter((f) => /\.ild$/i.test(f.name));
+        const prgs = files.filter((f) => /\.prg$/i.test(f.name));
+        if (ilds.length) addFiles(ilds);
+        if (prgs.length) await loadPrgFile(prgs[0]);
+    });
 });
 
 // ---------------------------------------------------------------------------
