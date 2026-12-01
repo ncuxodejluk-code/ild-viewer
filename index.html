@@ -225,9 +225,6 @@
         .transport .tbtn.play { flex: 1 1 auto; min-width: 38px; font-size: 14px; }
 
         body.drop #stage { outline: 2px dashed var(--accent); outline-offset: -8px; }
-        .maskWrap { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); flex: 1 1 auto; }
-        .maskWrap input { flex: 1 1 auto; min-width: 0; background: var(--panel2); color: var(--text);
-            border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font-size: 12px; }
     </style>
 </head>
 
@@ -248,8 +245,7 @@
                 <div>
                     Нажмите здесь, на кнопку <b>«Открыть файл»</b> справа внизу<br>
                     или перетащите в окно один либо несколько <b>.ild</b><br><br>
-                    <span style="font-size:12px">Ctrl + ↑ ↓ — переключение файлов · пробел — пауза · ← → — кадры · колесо — масштаб</span><br>
-                    <span style="font-size:11px;opacity:.6">сборка 4 · только .ild</span>
+                    <span style="font-size:12px">Ctrl + ↑ ↓ — переключение файлов · пробел — пауза · ← → — кадры · колесо — масштаб</span>
                 </div>
             </div>
             <button id="openFab" class="primary">Открыть файл</button>
@@ -259,13 +255,8 @@
             <div class="group">
                 <label>Список файлов <span id="libCount" class="count">0</span></label>
                 <div class="row tight">
-                    <button id="addFiles" title="Выбрать один или несколько файлов .ild">Добавить файлы</button>
+                    <button id="addFiles">Добавить файлы</button>
                     <button id="clearList">очистить</button>
-                </div>
-                <div class="row tight">
-                    <label class="maskWrap" title="Какие файлы показывать в диалоге выбора">
-                        маска <input id="mask" value="*.ild" spellcheck="false">
-                    </label>
                 </div>
                 <ul id="fileList" class="flist"></ul>
                 <div class="hintSmall">Ctrl + ↑ / ↓ — переключение, Delete — убрать из списка</div>
@@ -951,25 +942,9 @@ $("clearList").addEventListener("click", () => {
 $("prevFile").addEventListener("click", () => { selectIndex(current - 1); });
 $("nextFile").addEventListener("click", () => { selectIndex(current + 1); });
 $("file").addEventListener("change", (e) => {
-    const all = Array.from(e.target.files || []);
+    if (e.target.files && e.target.files.length) addFiles(e.target.files);
     e.target.value = "";
-    if (all.length) addFiles(all);
 });
-
-// маска: какие расширения показывать в диалоге выбора
-function applyMask() {
-    const raw = ($("mask").value || "").trim();
-    const items = raw.split(/[,;\s]+/).filter(Boolean).map((s) => {
-        const name = s.replace(/^\*/, "");
-        return name.startsWith(".") ? name : "." + name;
-    });
-    const accept = items.length ? items.join(",") : ".ild";
-    $("file").setAttribute("accept", accept);
-}
-// сохранённую маску больше не применяем — берём значение по умолчанию
-try { localStorage.removeItem("ildMask"); } catch (err) {}
-$("mask").addEventListener("change", applyMask);
-applyMask();
 $("fileList").addEventListener("click", (e) => {
     const li = e.target.closest(".fitem");
     if (!li) return;
