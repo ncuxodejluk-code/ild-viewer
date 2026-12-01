@@ -228,16 +228,13 @@
         .maskWrap { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); flex: 1 1 auto; }
         .maskWrap input { flex: 1 1 auto; min-width: 0; background: var(--panel2); color: var(--text);
             border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font-size: 12px; }
-        .warnBtn { width: 100%; margin-top: 6px; background: #3a2b12; border: 1px solid #7a5a1c;
-            color: #f0c674; border-radius: 8px; padding: 8px; font-size: 12px; cursor: pointer; }
     </style>
 </head>
 
 <body>
 <div id="app">
     <header>
-        <input type="file" id="file" accept=".ild,.ilda,.ildx,.prg,.txt" multiple hidden>
-        <input type="file" id="dirInput" webkitdirectory directory multiple hidden>
+        <input type="file" id="file" accept=".ild,.ilda,.ildx" multiple hidden>
         <div class="name" id="fileName">файл не выбран</div>
         <div class="sub" id="fileSub"></div>
         <div class="spacer"></div>
@@ -261,17 +258,14 @@
             <div class="group">
                 <label>Список файлов <span id="libCount" class="count">0</span></label>
                 <div class="row tight">
-                    <button id="addFiles" title="Выбрать .ild и .prg — плейлист применится автоматически">Добавить файлы</button>
+                    <button id="addFiles" title="Выбрать один или несколько файлов .ild">Добавить файлы</button>
                     <button id="clearList">очистить</button>
                 </div>
                 <div class="row tight">
-                    <button id="addDir" title="Выбрать папку целиком: .ild и .prg загрузятся сразу">Папка</button>
                     <label class="maskWrap" title="Какие файлы показывать в диалоге выбора">
-                        маска <input id="mask" value="*.ild, *.prg" spellcheck="false">
+                        маска <input id="mask" value="*.ild, *.ilda, *.ildx" spellcheck="false">
                     </label>
                 </div>
-                <div class="hintSmall" id="prgInfo"></div>
-                <button id="pickPrgDir" class="warnBtn" hidden>Выбрать папку с этими файлами</button>
                 <ul id="fileList" class="flist"></ul>
                 <div class="hintSmall">Ctrl + ↑ / ↓ — переключение, Delete — убрать из списка</div>
             </div>
@@ -523,7 +517,6 @@ const state = {
     data: null, frame: 0, frames: 0, playing: false, acc: 0, last: 0,
     speed: 1, fps: 24, loop: true, debug: false, white: false,
     flipX: false, flipY: false, rot: 0, autoplay: true,
-    repeatsLeft: 1,
     view: { scale: 1, ox: 0, oy: 0 },
     drawnFrames: 0, drawnTime: 0, cacheKey: "", cacheLen: 0
 };
@@ -707,16 +700,7 @@ function tick(now) {
             const n = state.frames;
             if (f >= n) {
                 if (state.loop) f = f % n;
-                else if (playlist.length) {
-                    if (state.repeatsLeft > 1) {
-                        state.repeatsLeft--;
-                        f = 0;
-                    } else {
-                        const next = current + 1;
-                        if (next < lib.length) { selectIndex(next); return; }
-                        f = n - 1; setPlaying(false);
-                    }
-                } else { f = n - 1; setPlaying(false); }
+                else { f = n - 1; setPlaying(false); }
             }
             setFrame(f, false);
         }
@@ -747,9 +731,8 @@ function renderList() {
         li.dataset.i = String(i);
         const mb = fmtSize(it.size);
         const meta = it.data ? it.frames + " к. · " + mb : mb;
-        const rep = it.repeats > 1 ? ' · ×' + it.repeats : "";
         li.innerHTML = '<span class="idx">' + (i + 1) + '</span><span class="nm">' +
-            escapeHtml(it.name) + '</span><span class="mt">' + meta + rep + "</span>";
+            escapeHtml(it.name) + '</span><span class="mt">' + meta + "</span>";
         ul.appendChild(li);
     });
     $("libCount").textContent = String(lib.length);
@@ -816,7 +799,6 @@ function selectIndex(i) {
         lib[current].lastFrame = state.frame;
     }
     current = i;
-    state.repeatsLeft = lib[i].repeats > 0 ? lib[i].repeats : 1;
     renderList();
     const it = lib[i];
     if (!it.file) return;
@@ -842,170 +824,11 @@ function addFiles(files) {
     for (const f of files) {
         if (lib.some((it) => it.name === f.name && it.size === f.size)) continue;
         lib.push({ name: f.name, size: f.size, file: f, data: null, frames: 0,
-            points: 0, parseMs: null, lastFrame: 0, repeats: 1, speed: 15 });
+            points: 0, parseMs: null, lastFrame: 0 });
         if (first < 0) first = lib.length - 1;
     }
     renderList();
     if (current < 0 && first >= 0) selectIndex(first);
-}
-
-// ---------------------------------------------------------------------------
-// Плейлист .prg
-// ---------------------------------------------------------------------------
-const playlist = [];
-let playlistName = "";
-let dirHandle = null;                       // выбранная папка (File System Access API)
-const dirFiles = new Map();                 // имя в нижнем регистре -> File из этой папки
-let pendingPrg = null;                      // плейлист, который ждёт файлы из папки
-
-function parsePrgText(text) {
-    const out = [];
-    for (const raw of String(text).split(/\r?\n/)) {
-        const line = raw.trim();
-        if (!line || line[0] === ";" || line[0] === "#") continue;
-        const parts = line.split(",").map((s) => s.trim());
-        const name = parts[0];
-        if (!/\.ild$/i.test(name)) continue;
-        const speed = parseInt(parts[1], 10);
-        const repeats = parseInt(parts[2], 10);
-        out.push({
-            name,
-            speed: isFinite(speed) && speed > 0 ? speed : 15,
-            repeats: isFinite(repeats) && repeats > 0 ? repeats : 1,
-        });
-    }
-    return out;
-}
-
-function libHas(name) {
-    const low = name.toLowerCase();
-    return lib.some((it) => it.name.toLowerCase() === low);
-}
-
-function adoptFromDir(entries, onlyMissing) {
-    const add = [];
-    for (const e of entries) {
-        if (onlyMissing && libHas(e.name)) continue;
-        if (libHas(e.name)) continue;
-        const f = dirFiles.get(e.name.toLowerCase());
-        if (f) add.push(f);
-    }
-    if (add.length) addFiles(add);
-    return add.length;
-}
-
-function applyPrg(entries, name) {
-    playlist.length = 0;
-    playlistName = name || "плейлист";
-    pendingPrg = { entries, name: playlistName };
-    // недостающие файлы пробуем взять из выбранной папки
-    const took = adoptFromDir(entries, true);
-    const byName = new Map();
-    lib.forEach((it) => byName.set(it.name.toLowerCase(), it));
-    const order = [];
-    const missing = [];
-    for (const e of entries) {
-        const it = byName.get(e.name.toLowerCase());
-        if (it) {
-            it.repeats = e.repeats;
-            it.speed = e.speed;
-            order.push(it);
-        } else {
-            missing.push(e.name);
-        }
-    }
-    lib.length = 0;
-    for (const it of order) lib.push(it);
-    for (const e of entries) playlist.push(e.name);
-    current = -1;
-    renderList();
-    const info = $("prgInfo");
-    if (info) {
-        info.textContent = "плейлист " + playlistName + ": " + order.length + " файлов" +
-            (took ? " (+" + took + " из папки)" : "") +
-            (missing.length ? " · нет " + missing.length + ": " + missing.slice(0, 3).join(", ") : "");
-    }
-    const totalSec = order.reduce((s, it) => s + (it.frames ? it.frames * (it.repeats || 1) / 24 : 0), 0);
-    let msg = "плейлист " + playlistName + ": в списке " + order.length + " из " + entries.length +
-        (took ? ", подтянуто из папки " + took : "") +
-        (totalSec ? ", длительность ≈ " + totalSec.toFixed(1) + " с" : "");
-    if (missing.length) {
-        msg += ". Не найдены: " + missing.join(", ") +
-            (dirHandle ? "" : " — нажмите кнопку ниже и выберите папку с этим плейлистом");
-    }
-    $("status").textContent = msg;
-    const btn = $("pickPrgDir");
-    if (btn) btn.hidden = !(missing.length && !dirHandle);
-    if (lib.length) selectIndex(0);
-}
-
-async function loadPrgFile(file) {
-    try {
-        const text = await file.text();
-        const entries = parsePrgText(text);
-        if (!entries.length) {
-            $("status").textContent = "в " + file.name + " нет строк с .ild";
-            return;
-        }
-        applyPrg(entries, file.name);
-        // Если файлов не хватает — сразу предлагаем выбрать папку (диалог откроется
-        // в последней папке, то есть обычно там же, откуда взят .prg).
-        if (!lib.length && window.showDirectoryPicker) {
-            try {
-                const dh = await window.showDirectoryPicker({ mode: "read" });
-                await loadFromDirectory(dh);
-            } catch (err) {
-                if (err && err.name !== "AbortError") {
-                    $("status").textContent = "папка не выбрана: " + err.message;
-                }
-            }
-        }
-    } catch (err) {
-        $("status").textContent = "не удалось прочитать плейлист: " + err.message;
-    }
-}
-
-// Читает папку целиком: все .ild добавляет в список, найденный .prg применяет.
-async function loadFromDirectory(dh) {
-    dirHandle = dh;
-    dirFiles.clear();
-    const ilds = [];
-    const prgs = [];
-    for await (const entry of dh.values()) {
-        if (entry.kind !== "file") continue;
-        const f = await entry.getFile();
-        dirFiles.set(f.name.toLowerCase(), f);
-        if (/\.ild$/i.test(f.name)) ilds.push(f);
-        else if (/\.prg$/i.test(f.name)) prgs.push(f);
-    }
-    if (ilds.length) addFiles(ilds);
-    if (pendingPrg) {
-        applyPrg(pendingPrg.entries, pendingPrg.name);
-        return;
-    }
-    const prg = prgs[0];
-    if (prg) {
-        await loadPrgFile(prg);
-    } else {
-        $("status").textContent = ilds.length
-            ? "загружено файлов: " + ilds.length + " (плейлист .prg в папке не найден)"
-            : "в выбранной папке нет .ild";
-    }
-}
-
-// Обход папки, перетащенной в окно (Drag and Drop).
-async function walkEntry(entry, out) {
-    if (!entry) return;
-    if (entry.isFile) {
-        const f = await new Promise((res, rej) => entry.file(res, rej));
-        out.push(f);
-        return;
-    }
-    if (entry.isDirectory) {
-        const reader = entry.createReader();
-        const batch = await new Promise((res, rej) => reader.readEntries(res, rej));
-        for (const e of batch) await walkEntry(e, out);
-    }
 }
 
 function removeCurrent() {
@@ -1129,12 +952,7 @@ $("nextFile").addEventListener("click", () => { selectIndex(current + 1); });
 $("file").addEventListener("change", (e) => {
     const all = Array.from(e.target.files || []);
     e.target.value = "";
-    if (!all.length) return;
-    const ilds = all.filter((f) => /\.(ild|ilda|ildx)$/i.test(f.name));
-    const prgs = all.filter((f) => /\.(prg|txt)$/i.test(f.name));
-    if (ilds.length) addFiles(ilds);
-    if (prgs.length) loadPrgFile(prgs[0]);
-    else if (!ilds.length) $("status").textContent = "среди выбранных файлов нет .ild";
+    if (all.length) addFiles(all);
 });
 
 // маска: какие расширения показывать в диалоге выбора
@@ -1144,9 +962,8 @@ function applyMask() {
         const name = s.replace(/^\*/, "");
         return name.startsWith(".") ? name : "." + name;
     });
-    const accept = items.length ? items.join(",") : ".ild,.prg";
+    const accept = items.length ? items.join(",") : ".ild";
     $("file").setAttribute("accept", accept);
-    $("dirInput").setAttribute("accept", accept);
     try { localStorage.setItem("ildMask", raw); } catch (err) {}
 }
 $("mask").addEventListener("change", applyMask);
@@ -1155,48 +972,6 @@ try {
     if (saved) $("mask").value = saved;
 } catch (err) {}
 applyMask();
-$("pickPrgDir").addEventListener("click", async () => {
-    if (!window.showDirectoryPicker) {
-        $("dirInput").click();
-        return;
-    }
-    try {
-        const dh = await window.showDirectoryPicker({ mode: "read" });
-        await loadFromDirectory(dh);
-    } catch (err) {
-        if (err && err.name !== "AbortError") $("status").textContent = "не удалось открыть папку: " + err.message;
-    }
-});
-$("addDir").addEventListener("click", async () => {
-    if (window.showDirectoryPicker) {
-        try {
-            const dh = await window.showDirectoryPicker({ mode: "read" });
-            await loadFromDirectory(dh);
-            return;
-        } catch (err) {
-            if (err && err.name === "AbortError") return;   // пользователь закрыл выбор
-        }
-    }
-    $("dirInput").click();
-});
-$("dirInput").addEventListener("change", async (e) => {
-    const files = Array.from(e.target.files || []);
-    e.target.value = "";
-    if (!files.length) return;
-    dirFiles.clear();
-    files.forEach((f) => dirFiles.set(f.name.toLowerCase(), f));
-    const ilds = files.filter((f) => /\.ild$/i.test(f.name));
-    const prgs = files.filter((f) => /\.prg$/i.test(f.name));
-    if (ilds.length) addFiles(ilds);
-    const prg = prgs.find((p) => pendingPrg && p.name === pendingPrg.name) || prgs[0];
-    if (prg) {
-        await loadPrgFile(prg);
-    } else {
-        $("status").textContent = ilds.length
-            ? "загружено файлов: " + ilds.length + " (плейлист .prg в папке не найден)"
-            : "в выбранной папке нет .ild";
-    }
-});
 $("fileList").addEventListener("click", (e) => {
     const li = e.target.closest(".fitem");
     if (!li) return;
@@ -1294,38 +1069,7 @@ canvas.addEventListener("wheel", (e) => {
 });
 window.addEventListener("drop", (e) => {
     const files = e.dataTransfer && e.dataTransfer.files;
-    if (files && files.length) {
-        const all = Array.from(files);
-        const ilds = all.filter((f) => /\.ild$/i.test(f.name));
-        const prgs = all.filter((f) => /\.prg$/i.test(f.name));
-        if (ilds.length) addFiles(ilds);
-        if (prgs.length) loadPrgFile(prgs[0]);
-        else if (!ilds.length) addFiles(all);
-    }
-});
-
-// Перетаскивание папки: обходим дерево и берём оттуда всё сразу.
-["drop"].forEach((ev) => {
-    window.addEventListener(ev, async (e) => {
-        const items = e.dataTransfer && e.dataTransfer.items;
-        if (!items || !items.length) return;
-        const entries = [];
-        for (const it of items) {
-            const entry = it.webkitGetAsEntry && it.webkitGetAsEntry();
-            if (entry && entry.isDirectory) entries.push(entry);
-        }
-        if (!entries.length) return;
-        e.preventDefault();
-        const files = [];
-        for (const en of entries) await walkEntry(en, files);
-        if (!files.length) return;
-        dirFiles.clear();
-        files.forEach((f) => dirFiles.set(f.name.toLowerCase(), f));
-        const ilds = files.filter((f) => /\.ild$/i.test(f.name));
-        const prgs = files.filter((f) => /\.prg$/i.test(f.name));
-        if (ilds.length) addFiles(ilds);
-        if (prgs.length) await loadPrgFile(prgs[0]);
-    });
+    if (files && files.length) addFiles(files);
 });
 
 // ---------------------------------------------------------------------------
