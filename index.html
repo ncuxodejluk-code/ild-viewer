@@ -228,6 +228,8 @@
         .maskWrap { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); flex: 1 1 auto; }
         .maskWrap input { flex: 1 1 auto; min-width: 0; background: var(--panel2); color: var(--text);
             border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; font-size: 12px; }
+        .warnBtn { width: 100%; margin-top: 6px; background: #3a2b12; border: 1px solid #7a5a1c;
+            color: #f0c674; border-radius: 8px; padding: 8px; font-size: 12px; cursor: pointer; }
     </style>
 </head>
 
@@ -269,6 +271,7 @@
                     </label>
                 </div>
                 <div class="hintSmall" id="prgInfo"></div>
+                <button id="pickPrgDir" class="warnBtn" hidden>Выбрать папку с этими файлами</button>
                 <ul id="fileList" class="flist"></ul>
                 <div class="hintSmall">Ctrl + ↑ / ↓ — переключение, Delete — убрать из списка</div>
             </div>
@@ -928,9 +931,11 @@ function applyPrg(entries, name) {
         (totalSec ? ", длительность ≈ " + totalSec.toFixed(1) + " с" : "");
     if (missing.length) {
         msg += ". Не найдены: " + missing.join(", ") +
-            (dirHandle ? "" : " — нажмите «Папка» и выберите папку с этим плейлистом");
+            (dirHandle ? "" : " — нажмите кнопку ниже и выберите папку с этим плейлистом");
     }
     $("status").textContent = msg;
+    const btn = $("pickPrgDir");
+    if (btn) btn.hidden = !(missing.length && !dirHandle);
     if (lib.length) selectIndex(0);
 }
 
@@ -962,7 +967,11 @@ async function loadFromDirectory(dh) {
         else if (/\.prg$/i.test(f.name)) prgs.push(f);
     }
     if (ilds.length) addFiles(ilds);
-    const prg = prgs.find((p) => pendingPrg && p.name === pendingPrg.name) || prgs[0];
+    if (pendingPrg) {
+        applyPrg(pendingPrg.entries, pendingPrg.name);
+        return;
+    }
+    const prg = prgs[0];
     if (prg) {
         await loadPrgFile(prg);
     } else {
@@ -1134,6 +1143,18 @@ try {
     if (saved) $("mask").value = saved;
 } catch (err) {}
 applyMask();
+$("pickPrgDir").addEventListener("click", async () => {
+    if (!window.showDirectoryPicker) {
+        $("dirInput").click();
+        return;
+    }
+    try {
+        const dh = await window.showDirectoryPicker({ mode: "read" });
+        await loadFromDirectory(dh);
+    } catch (err) {
+        if (err && err.name !== "AbortError") $("status").textContent = "не удалось открыть папку: " + err.message;
+    }
+});
 $("addDir").addEventListener("click", async () => {
     if (window.showDirectoryPicker) {
         try {
