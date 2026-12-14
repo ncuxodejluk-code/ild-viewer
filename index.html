@@ -344,163 +344,15 @@
     </footer>
 </div>
 
+<script src="ilda.js"></script>
 <script>
 "use strict";
 
 // ---------------------------------------------------------------------------
 // Разбор .ild (выполняется в отдельном потоке)
 // ---------------------------------------------------------------------------
-const PARSE_SRC = `
-const PAL = new Uint8Array([
-255,0,0,255,16,0,255,32,0,255,48,0,255,64,0,255,80,0,255,96,0,255,112,0,
-255,128,0,255,144,0,255,160,0,255,176,0,255,192,0,255,208,0,255,224,0,255,240,0,
-255,255,0,224,255,0,192,255,0,160,255,0,128,255,0,96,255,0,64,255,0,32,255,0,
-0,255,0,0,255,36,0,255,73,0,255,109,0,255,146,0,255,182,0,255,219,0,
-255,255,0,227,255,0,198,255,0,170,255,0,142,255,0,113,255,0,85,255,0,56,
-255,0,28,255,0,0,255,32,0,255,64,0,255,96,0,255,128,0,255,160,0,255,192,0,
-255,224,0,255,255,0,255,255,32,255,255,64,255,255,96,255,255,128,255,255,160,255,
-255,192,255,255,224,255,255,255,255,255,224,224,255,192,192,255,160,160,255,128,128,
-255,96,96,255,64,64,255,32,32,0,0,0
-]);
-
-function parseIlda(ab) {
-    const dv = new DataView(ab);
-    const len = ab.byteLength;
-    let off = 0, frames = 0, points = 0;
-    let hasZ = false, bad = -1;
-    const fstart = [0];
-    const fmts = new Set();
-
-    while (off + 32 <= len) {
-        if (dv.getUint32(off) !== 0x494C4441) { bad = off; break; }
-        const fmt = dv.getUint8(off + 7);
-        const cnt = dv.getUint16(off + 24);
-        fmts.add(fmt);
-        if (fmt === 2 || fmt === 3) { off += 32 + cnt * 3; continue; }
-        const rec = fmt === 0 ? 8 : fmt === 1 ? 6 : fmt === 4 ? 10 : fmt === 5 ? 8 : -1;
-        if (rec < 0) { bad = off; break; }
-        if (cnt === 0) { off += 32; continue; }
-        if (fmt === 0 || fmt === 4) hasZ = true;
-        frames++;
-        points += cnt;
-        fstart.push(points);
-        off += 32 + cnt * rec;
-    }
-    if (bad >= 0) throw new Error("повреждённый файл: нет заголовка ILDA на смещении " + bad);
-
-    const X = new Int16Array(points);
-    const Y = new Int16Array(points);
-    const S = new Uint8Array(points);
-    const R = new Uint8Array(points);
-    const G = new Uint8Array(points);
-    const B = new Uint8Array(points);
-
-    const pal = new Uint8Array(PAL);
-    let palLen = 65;
-    off = 0;
-    let pi = 0, zPts = 0;
-    let bx0 = 32767, bx1 = -32768, by0 = 32767, by1 = -32768;
-
-    while (off + 32 <= len) {
-        const fmt = dv.getUint8(off + 7);
-        const cnt = dv.getUint16(off + 24);
-        off += 32;
-        if (fmt === 2 || fmt === 3) {
-            palLen = Math.min(cnt, 256);
-            for (let i = 0; i < palLen; i++) {
-                pal[i * 3] = dv.getUint8(off + i * 3);
-                pal[i * 3 + 1] = dv.getUint8(off + i * 3 + 1);
-                pal[i * 3 + 2] = dv.getUint8(off + i * 3 + 2);
-            }
-            off += cnt * 3;
-            continue;
-        }
-        if (cnt === 0) continue;
-        for (let i = 0; i < cnt; i++) {
-            let x, y, z = 0, st, r, g, b;
-            if (fmt === 0) {
-                x = dv.getInt16(off); y = dv.getInt16(off + 2); z = dv.getInt16(off + 4);
-                st = dv.getUint8(off + 6);
-                const ci = dv.getUint8(off + 7);
-                const p = (ci % palLen) * 3;
-                r = pal[p]; g = pal[p + 1]; b = pal[p + 2];
-                off += 8;
-            } else if (fmt === 1) {
-                x = dv.getInt16(off); y = dv.getInt16(off + 2);
-                st = dv.getUint8(off + 4);
-                const ci = dv.getUint8(off + 5);
-                const p = (ci % palLen) * 3;
-                r = pal[p]; g = pal[p + 1]; b = pal[p + 2];
-                off += 6;
-            } else if (fmt === 4) {
-                x = dv.getInt16(off); y = dv.getInt16(off + 2); z = dv.getInt16(off + 4);
-                st = dv.getUint8(off + 6);
-                r = dv.getUint8(off + 7); g = dv.getUint8(off + 8); b = dv.getUint8(off + 9);
-                off += 10;
-            } else {
-                x = dv.getInt16(off); y = dv.getInt16(off + 2);
-                st = dv.getUint8(off + 4);
-                r = dv.getUint8(off + 5); g = dv.getUint8(off + 6); b = dv.getUint8(off + 7);
-                off += 8;
-            }
-            if (z !== 0) zPts++;
-            if (!(st & 0x40)) {
-                if (x < bx0) bx0 = x; if (x > bx1) bx1 = x;
-                if (y < by0) by0 = y; if (y > by1) by1 = y;
-            }
-            X[pi] = x; Y[pi] = y; S[pi] = st; R[pi] = r; G[pi] = g; B[pi] = b;
-            pi++;
-        }
-    }
-
-    return {
-        X, Y, S, R, G, B,
-        bbox: { x0: bx0, x1: bx1, y0: by0, y1: by1 },
-        starts: Int32Array.from(fstart),
-        frames: frames, points: points,
-        formats: Array.from(fmts), hasZ: hasZ, zPts: zPts
-    };
-}
-`;
-
-const parseLocal = new Function(PARSE_SRC + "; return parseIlda;")();
-let worker = null;
-
-function getWorker() {
-    if (worker) return worker;
-    try {
-        const src = PARSE_SRC + `
-self.onmessage = function (e) {
-    try {
-        const res = parseIlda(e.data);
-        self.postMessage({ ok: true, data: res }, [res.X.buffer, res.Y.buffer, res.S.buffer,
-            res.R.buffer, res.G.buffer, res.B.buffer, res.starts.buffer]);
-    } catch (err) {
-        self.postMessage({ ok: false, error: String(err && err.message || err) });
-    }
-};`;
-        worker = new Worker(URL.createObjectURL(new Blob([src], { type: "text/javascript" })));
-    } catch (e) {
-        worker = null;
-    }
-    return worker;
-}
-
-let parseChain = Promise.resolve();
-function parseInWorker(ab) {
-    const run = () => new Promise((resolve, reject) => {
-        const w = getWorker();
-        if (!w) {
-            try { resolve(parseLocal(ab)); } catch (e) { reject(e); }
-            return;
-        }
-        w.onmessage = (e) => (e.data.ok ? resolve(e.data.data) : reject(new Error(e.data.error)));
-        w.postMessage(ab, [ab]);
-    });
-    const p = parseChain.then(run, run);
-    parseChain = p.catch(() => {});
-    return p;
-}
+const ILDA_JS_URL = new URL("ilda.js", location.href).href;
+const parseAsync = ILDA.createParser(ILDA_JS_URL);
 
 // ---------------------------------------------------------------------------
 // Состояние и шейдеры
@@ -611,10 +463,15 @@ function resize() {
     const h = Math.max(1, Math.floor(canvas.clientHeight * dpr));
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
 }
+if (window.ResizeObserver) {
+    new ResizeObserver(resize).observe(canvas);
+} else {
+    window.addEventListener("resize", resize);
+}
+resize();
 
 function render(now) {
     if (!gl) return;
-    resize();
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.clear(gl.COLOR_BUFFER_BIT);
 
@@ -785,30 +642,68 @@ function showItem(it) {
     if (it.lastFrame) setFrame(Math.min(it.lastFrame, state.frames - 1), true);
 }
 
+function isWanted(it) {
+    return lib.includes(it) && current >= 0 && lib[current] === it;
+}
+
+function clearDisplay() {
+    state.data = null;
+    state.frames = 0;
+    state.frame = 0;
+    state.acc = 0;
+    state.cacheKey = "";
+    state.cacheLen = 0;
+    setPlaying(false);
+    $("fileName").textContent = "файл не выбран";
+    $("fileSub").textContent = "";
+    $("hint").classList.remove("hidden");
+    $("seek").max = "0";
+    $("seek").value = "0";
+    ["sFrame", "sFrames", "sPoints", "sInFrame", "sFormat", "sZ", "sSize", "sParse"]
+        .forEach((id) => { $(id).textContent = "—"; });
+    $("status").textContent = "готов";
+}
+
 function selectIndex(i) {
     if (i < 0 || i >= lib.length) return;
-    if (current >= 0 && lib[current] && lib[current].data && state.data === lib[current].data) {
-        lib[current].lastFrame = state.frame;
-    }
+    const prev = current >= 0 ? lib[current] : null;
+    if (prev && prev.data && state.data === prev.data) prev.lastFrame = state.frame;
     current = i;
     renderList();
     const it = lib[i];
-    if (!it.file) return;
     if (it.data) { showItem(it); return; }
+    if (it.parsing) { $("status").textContent = "читаю " + it.name + "…"; return; }
+    it.parsing = true;
     $("status").textContent = "читаю " + it.name + "…";
     const t0 = performance.now();
     it.file.arrayBuffer()
-        .then((ab) => parseInWorker(ab))
+        .then((ab) => {
+            if (!isWanted(it)) return null;
+            return parseAsync(ab, () => isWanted(it));
+        })
         .then((res) => {
+            it.parsing = false;
+            if (!res || !lib.includes(it)) return;
+            if (!res.frames) {
+                if (current >= 0 && lib[current] === it) {
+                    $("status").textContent = "ошибка: в файле нет кадров";
+                }
+                return;
+            }
             it.data = res;
             it.frames = res.frames;
             it.points = res.points;
             it.parseMs = performance.now() - t0;
-            trimCache(i);
+            trimCache(lib.indexOf(it));
             renderList();
-            if (current === i) showItem(it);
+            if (current >= 0 && lib[current] === it) showItem(it);
         })
-        .catch((err) => { $("status").textContent = "ошибка: " + err.message; });
+        .catch((err) => {
+            it.parsing = false;
+            if (current >= 0 && lib[current] === it) {
+                $("status").textContent = "ошибка: " + (err && err.message || err);
+            }
+        });
 }
 
 function addFiles(files) {
@@ -816,7 +711,7 @@ function addFiles(files) {
     for (const f of files) {
         if (lib.some((it) => it.name === f.name && it.size === f.size)) continue;
         lib.push({ name: f.name, size: f.size, file: f, data: null, frames: 0,
-            points: 0, parseMs: null, lastFrame: 0 });
+            points: 0, parseMs: null, lastFrame: 0, parsing: false });
         if (first < 0) first = lib.length - 1;
     }
     renderList();
@@ -826,16 +721,32 @@ function addFiles(files) {
 function removeCurrent() {
     if (current < 0) return;
     lib.splice(current, 1);
-    if (!lib.length) { current = -1; renderList(); return; }
+    if (!lib.length) {
+        current = -1;
+        clearDisplay();
+        renderList();
+        return;
+    }
     current = Math.min(current, lib.length - 1);
+    clearDisplay();
     renderList();
     selectIndex(current);
 }
 
-function loadPath(url, name) {
-    fetch(url).then((r) => r.arrayBuffer())
+function loadPath(url) {
+    let name = "файл.ild";
+    try {
+        const u = new URL(url, location.href);
+        const seg = u.pathname.split("/").pop();
+        if (seg) name = decodeURIComponent(seg);
+    } catch (e) { /* оставляем имя по умолчанию */ }
+    fetch(url)
+        .then((r) => {
+            if (!r.ok) throw new Error("HTTP " + r.status + " " + r.statusText);
+            return r.arrayBuffer();
+        })
         .then((ab) => addFiles([new File([ab], name, { type: "application/octet-stream" })]))
-        .catch((e) => { $("status").textContent = "не удалось прочитать: " + e.message; });
+        .catch((e) => { $("status").textContent = "не удалось прочитать " + name + ": " + e.message; });
 }
 
 // ---------------------------------------------------------------------------
@@ -937,6 +848,7 @@ $("addFiles").addEventListener("click", () => $("file").click());
 $("clearList").addEventListener("click", () => {
     lib.length = 0;
     current = -1;
+    clearDisplay();
     renderList();
 });
 $("prevFile").addEventListener("click", () => { selectIndex(current - 1); });
@@ -1059,7 +971,7 @@ if (q.get("rot")) {
 }
 if (q.get("file")) {
     q.get("file").split("|").forEach((p) => {
-        if (p) loadPath(p, p.split(/[\\/]/).pop());
+        if (p) loadPath(p);
     });
 }
 

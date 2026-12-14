@@ -75,80 +75,19 @@
   </footer>
 </div>
 
+<script src="ilda.js"></script>
 <script>
 "use strict";
 
-/* ---------- палитра ILDA (как в настольном просмотрщике) ---------- */
-const PAL = new Uint8Array([
-255,0,0,255,16,0,255,32,0,255,48,0,255,64,0,255,80,0,255,96,0,255,112,0, 255,128,0,255,144,0,255,160,0,255,176,0,255,192,0,255,208,0,255,224,0,255,240,0, 255,255,0,224,255,0,192,255,0,160,255,0,128,255,0,96,255,0,64,255,0,32,255,0, 0,255,0,0,255,36,0,255,73,0,255,109,0,255,146,0,255,182,0,255,219,0, 255,255,0,227,255,0,198,255,0,170,255,0,142,255,0,113,255,0,85,255,0,56, 255,0,28,255,0,0,255,32,0,255,64,0,255,96,0,255,128,0,255,160,0,255,192,0, 255,224,0,255,255,0,255,255,32,255,255,64,255,255,96,255,255,128,255,255,160,255, 255,192,255,255,224,255,255,255,255,255,224,224,255,192,192,255,160,160,255,128,128, 255,96,96,255,64,64,255,32,32,0,0,0
-]);
-
-function palColor(ci) {
-  const i = (ci & 0xff) * 3;
-  const v = k => (k < PAL.length ? PAL[k] : 255);
-  return [v(i), v(i + 1), v(i + 2)];
-}
-
 /* ---------- разбор ILDA ---------- */
-function parseIlda(buffer) {
-  const dv = new DataView(buffer);
-  const frames = [];
-  let off = 0;
-  let palette = null;
-  while (off + 32 <= buffer.byteLength) {
-    const magic = dv.getUint32(off, false);
-    if (magic !== 0x494C4441) break;                 // "ILDA"
-    const fmt = dv.getUint8(off + 7);
-    const count = dv.getUint16(off + 24, false);
-    const fnum = dv.getUint16(off + 26, false);
-    const total = dv.getUint16(off + 28, false);
-    off += 32;
-    if (fmt === 2) break;
-    if (fmt === 3) { break; }
-    if (fmt === 1) {
-      const n = count; palette = palette || [];
-      for (let i = 0; i < n; i++) {
-        const idx = dv.getUint8(off + i * 3 + 2);
-        palette[idx] = [dv.getUint8(off + i * 3), dv.getUint8(off + i * 3 + 1), dv.getUint8(off + i * 3 + 2)];
-      }
-      off += n * 3;
-      continue;
-    }
-    if (count === 0) continue;
-    const pts = [];
-    const rec = (fmt === 4) ? 10 : (fmt === 5 ? 8 : (fmt === 1 ? 6 : 8));
-    for (let i = 0; i < count; i++) {
-      const base = off + i * rec;
-      if (base + rec > buffer.byteLength) break;
-      const x = dv.getInt16(base, false);
-      const y = dv.getInt16(base + 2, false);
-      let status, r, g, b;
-      if (fmt === 5) {
-        status = dv.getUint8(base + 4);
-        r = dv.getUint8(base + 5); g = dv.getUint8(base + 6); b = dv.getUint8(base + 7);
-      } else if (fmt === 4) {
-        status = dv.getUint8(base + 6);
-        b = dv.getUint8(base + 7); g = dv.getUint8(base + 8); r = dv.getUint8(base + 9);
-      } else {
-        status = dv.getUint8(base + 6);
-        const ci = dv.getUint8(base + 7);
-        const c = (palette && palette[ci]) || palColor(ci);
-        r = c[0]; g = c[1]; b = c[2];
-      }
-      pts.push({ x, y, blank: (status & 0x40) !== 0, last: (status & 0x80) !== 0, r, g, b });
-    }
-    off += count * rec;
-    if (pts.length) frames.push({ pts, num: fnum, total });
-  }
-  return frames;
-}
+const parseAsync = ILDA.createParser(new URL("ilda.js", location.href).href);
 
 /* ---------- состояние ---------- */
 const ui = {};
 const st = {
   files: [],
   index: -1,
-  frames: [],
+  data: null,
   frame: 0,
   playing: false,
   fps: 24,
@@ -158,6 +97,8 @@ const st = {
   auto: true,
   last: 0,
   acc: 0,
+  loading: false,
+  loadGen: 0,
 };
 
 const cv = document.getElementById("cv");
@@ -168,20 +109,26 @@ const nameEl = document.getElementById("name");
 
 function resize() {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const r = cv.getBoundingClientRect();
-  cv.width = Math.max(1, Math.round(r.width * dpr));
-  cv.height = Math.max(1, Math.round(r.height * dpr));
+  const w = Math.max(1, Math.round(cv.clientWidth * dpr));
+  const h = Math.max(1, Math.round(cv.clientHeight * dpr));
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
   draw();
 }
-window.addEventListener("resize", resize);
+if (window.ResizeObserver) {
+  new ResizeObserver(resize).observe(cv);
+} else {
+  window.addEventListener("resize", resize);
+}
 
 /* ---------- отрисовка ---------- */
 function draw() {
   const W = cv.width, H = cv.height;
   ctx.fillStyle = "#000";
   ctx.fillRect(0, 0, W, H);
-  const fr = st.frames[st.frame];
-  if (!fr) return;
+  const d = st.data;
+  if (!d || !d.frames) return;
+  const s = d.starts[st.frame];
+  const e = d.starts[st.frame + 1] !== undefined ? d.starts[st.frame + 1] : d.points;
 
   const scale = Math.min(W, H) / 65534 * 0.92;
   const cx = W / 2, cy = H / 2;
@@ -192,40 +139,51 @@ function draw() {
   ctx.lineWidth = Math.max(1.2, Math.min(W, H) / 400);
   ctx.lineCap = "round";
 
-  let prev = null;
-  for (const p of fr.pts) {
-    let x = p.x * fx, y = p.y * fy;
+  let prevX = 0, prevY = 0, prevBlank = true, havePrev = false;
+  let curR = -1, curG = -1, curB = -1, pathOpen = false;
+
+  for (let i = s; i < e; i++) {
+    const x = d.X[i] * fx, y = d.Y[i] * fy;
     const rx = x * cos - y * sin, ry = x * sin + y * cos;
     const px = cx + rx * scale, py = cy - ry * scale;
-    if (prev && !p.blank && !prev.blank) {
-      ctx.strokeStyle = `rgb(${p.r},${p.g},${p.b})`;
-      ctx.beginPath();
-      ctx.moveTo(prev.px, prev.py);
+    const blank = (d.S[i] & 0x40) !== 0;
+    if (havePrev && !blank && !prevBlank) {
+      const r = d.R[i], g = d.G[i], b = d.B[i];
+      if (!pathOpen || r !== curR || g !== curG || b !== curB) {
+        if (pathOpen) ctx.stroke();
+        ctx.strokeStyle = "rgb(" + r + "," + g + "," + b + ")";
+        ctx.beginPath();
+        pathOpen = true;
+        curR = r; curG = g; curB = b;
+      }
+      ctx.moveTo(prevX, prevY);
       ctx.lineTo(px, py);
-      ctx.stroke();
     }
-    prev = { px, py, blank: p.blank };
+    prevX = px; prevY = py; prevBlank = blank; havePrev = true;
   }
+  if (pathOpen) ctx.stroke();
 }
 
 /* ---------- навигация ---------- */
 function setFrame(i) {
-  if (!st.frames.length) return;
-  st.frame = Math.max(0, Math.min(st.frames.length - 1, i));
+  const d = st.data;
+  if (!d || !d.frames) return;
+  st.frame = Math.max(0, Math.min(d.frames - 1, i));
   updateMeta();
   draw();
 }
 
 function updateMeta() {
-  if (!st.frames.length) { meta.hidden = true; return; }
+  const d = st.data;
+  if (!d || !d.frames) { meta.hidden = true; return; }
   meta.hidden = false;
-  const sec = (st.frames.length / st.fps).toFixed(2);
-  meta.textContent = `кадр ${st.frame + 1} / ${st.frames.length} · ${sec} с`;
+  const sec = (d.frames / st.fps).toFixed(2);
+  meta.textContent = `кадр ${st.frame + 1} / ${d.frames} · ${sec} с`;
 }
 
 function tick(t) {
   requestAnimationFrame(tick);
-  if (!st.playing || !st.frames.length) { st.last = t; return; }
+  if (!st.playing || !st.data || !st.data.frames || st.loading) { st.last = t; return; }
   if (!st.last) st.last = t;
   const dt = t - st.last;
   st.last = t;
@@ -234,54 +192,74 @@ function tick(t) {
   let advanced = false;
   while (st.acc >= step) { st.acc -= step; st.frame++; advanced = true; }
   if (advanced) {
-    if (st.frame >= st.frames.length) {
+    if (st.frame >= st.data.frames) {
       if (st.auto && st.files.length > 1) { nextFile(); return; }
       st.frame = 0;
     }
     updateMeta();
+    draw();
   }
-  if (advanced) draw();
 }
 
 /* ---------- файлы ---------- */
-function loadBuffer(name, buf) {
-  const frames = parseIlda(buf);
-  if (!frames.length) { alert("Не удалось прочитать " + name); return; }
-  st.frames = frames;
+function showData(f) {
+  st.data = f.data;
   st.frame = 0;
   st.acc = 0;
   st.last = 0;
-  nameEl.textContent = name;
+  nameEl.textContent = f.name;
   hint.style.display = "none";
   updateMeta();
   draw();
   ui.refreshList();
 }
 
-async function addFiles(fileList) {
+async function openFile(i) {
+  const f = st.files[i];
+  if (!f) return;
+  const gen = ++st.loadGen;
+  st.loading = false;
+  st.index = i;
+  ui.refreshList();
+  if (f.data) { showData(f); return; }
+  st.loading = true;
+  try {
+    const buf = await f.file.arrayBuffer();
+    if (gen !== st.loadGen || st.files[i] !== f) return;
+    const data = await parseAsync(buf, () => gen === st.loadGen);
+    if (!data || gen !== st.loadGen || st.files[i] !== f) return;
+    if (!data.frames) { alert("Не удалось прочитать " + f.name); return; }
+    f.data = data;
+    showData(f);
+  } catch (err) {
+    if (gen === st.loadGen) {
+      alert("Не удалось прочитать " + f.name + ": " + (err && err.message || err));
+    }
+  } finally {
+    if (gen === st.loadGen) st.loading = false;
+  }
+}
+
+function addFiles(fileList) {
   const files = Array.from(fileList).filter(f => /\.ild$/i.test(f.name));
   if (!files.length) return;
+  const start = st.files.length;
   for (const f of files) {
-    const buf = await f.arrayBuffer();
-    st.files.push({ name: f.name, buf });
+    if (st.files.some(it => it.name === f.name && it.size === f.size)) continue;
+    st.files.push({ name: f.name, size: f.size, file: f, data: null });
   }
-  st.index = st.files.length - files.length;
-  const cur = st.files[st.index];
-  loadBuffer(cur.name, cur.buf);
+  if (st.files.length === start) return;
+  openFile(start);
 }
 
 function nextFile() {
   if (!st.files.length) return;
-  st.index = (st.index + 1) % st.files.length;
-  const f = st.files[st.index];
-  loadBuffer(f.name, f.buf);
+  openFile((st.index + 1) % st.files.length);
 }
 
 function prevFile() {
   if (!st.files.length) return;
-  st.index = (st.index - 1 + st.files.length) % st.files.length;
-  const f = st.files[st.index];
-  loadBuffer(f.name, f.buf);
+  openFile((st.index - 1 + st.files.length) % st.files.length);
 }
 
 /* ---------- интерфейс ---------- */
@@ -322,10 +300,9 @@ ui.refreshList = function () {
     d.className = "item" + (i === st.index ? " cur" : "");
     d.textContent = f.name;
     d.addEventListener("click", () => {
-      st.index = i;
-      loadBuffer(f.name, f.buf);
-      ui.closeList();
       setPlay(false);
+      openFile(i);
+      ui.closeList();
     });
     box.appendChild(d);
   });
